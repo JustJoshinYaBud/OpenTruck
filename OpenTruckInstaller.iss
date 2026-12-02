@@ -20,7 +20,7 @@
 ; InstallDelete / UninstallDelete entry for those per-user paths.
 
 #define MyAppName "OpenTruck"
-#define MyAppVersion "0.7.0.232"
+#define MyAppVersion "0.7.0.233"
 #define MyAppPublisher "OpenTruck"
 #define MyAppExeName "OpenTruck.exe"
 
