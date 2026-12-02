@@ -3,9 +3,10 @@
 Versions are `MAJOR.MINOR.PATCH.build`; the in-app release notes match the
 `MAJOR.MINOR.PATCH` heading below.
 
-## [0.7.0] — 2026-12-01
+## [0.7.0] — 2026-12-02
 
-Logging, log playback and graphing.
+Everything since 0.5.0: off-highway identity, more diagnostics, logging, log
+playback and graphing.
 
 ### Added
 
@@ -18,22 +19,6 @@ Logging, log playback and graphing.
   Click it to open the Logging window.
 - **Graphing window (Tools > Graphing).** Graph up to 10 live values at once
   in colour-coded cards.
-
-### Improved
-
-- Graphs stay put when the window is closed and clear when you disconnect.
-- Starting a log records the vehicle and module identity too.
-- Full logs are saved in `captures/`, CSV logs in `logs/`.
-- The live graph shows the last 20 seconds and keeps scrolling.
-- The live-data list no longer jumps to the top when you pick a value.
-- Log files are kept small automatically.
-
-## [0.6.0] — 2026-11-30
-
-Off-highway identification and more diagnostics.
-
-### Added
-
 - Read-only standard fault and readiness messages, including pending codes.
 - Part and serial numbers from more controllers on the heavy-duty bus.
 - Off-highway PIN database, with equipment identity from the PIN, the
@@ -45,18 +30,24 @@ Off-highway identification and more diagnostics.
 - More live data on J1939 and Cat machines, including EGR, turbo,
   fuel-pressure, oil-temperature and lamp values.
 
+### Improved
+
+- Graphs stay put when the window is closed and clear when you disconnect.
+- Starting a log records the vehicle and module identity too.
+- Full logs are saved in `captures/`, CSV logs in `logs/`.
+- The live graph shows the last 20 seconds and keeps scrolling.
+- The live-data list no longer jumps to the top when you pick a value.
+- Log files are kept small automatically.
+- Clearer DEF concentration display.
+- Module tooltip identity sheet.
+- PDF report includes pending codes and calibration IDs.
+
 ### Fixed
 
 - Exhaust temperature scaling.
 - Control messages no longer appear as live values.
 - DEF level and temperature reading order.
 - Aftertreatment panel shows only reported values.
-
-### Improved
-
-- Clearer DEF concentration display.
-- Module tooltip identity sheet.
-- PDF report includes pending codes and calibration IDs.
 
 ## [0.5.0] — 2026-11-17
 
