@@ -97,10 +97,8 @@ operators, and clear codes so they can repair their equipment themselves.
 1. **Install:** download `OpenTruckSetup-<version>.exe` from the
    [Releases](https://github.com/JustJoshinYaBud/OpenTruck/releases) page and
    run it. No Python or anything else needed — everything is included.
-   (Windows may show a "Windows protected your PC" warning because the app
-   isn't yet code-signed; click **More info → Run anyway**. We are setting up
-   free code signing via SignPath Foundation — see [Code signing & privacy]
-   (#code-signing-and-privacy) below.)
+   (Windows may show a "Windows protected your PC" warning; click
+   **More info → Run anyway**.)
 2. **Connect the adapter** to the truck's diagnostic port and to the PC
    (USB), then turn the key ON.
 3. **Open OpenTruck.** A short first-time setup appears (just once): pick your
@@ -117,12 +115,22 @@ operators, and clear codes so they can repair their equipment themselves.
 
 ## Settings worth knowing
 
-- **File ▸ Preferences** — switch between **Canadian** (the default), **Metric**,
-  or **US Standard** units, and choose where log files are saved.
-- **Tools ▸ Start Logging…** — pick which live readings to write to a CSV
-  spreadsheet; great for catching problems that come and go.
+- **File ▸ Preferences…** — switch between **Canadian** (the default), **Metric**
+  or **US Standard** units, choose where log files are saved, and set the
+  connection and update options.
+- **File ▸ Load Log File…** — replay a saved log or CSV as if you were
+  connected to the truck.
+- **Tools ▸ Logging…** — record the live values you choose to a CSV, or
+  record the full bus for playback later.
+- **Tools ▸ Graphing…** — chart up to 10 live values at once.
+- **Tools ▸ Totals and Counters / Aftertreatment / ABS…** — trip totals,
+  DPF/DEF detail and brake system views.
 - **Tools ▸ Generate Report…** — save a PDF snapshot of the vehicle and its
   codes for the service file.
+- **Developer ▸ Check Adapter…** — test each protocol the adapter offers and
+  report what it receives.
+- **Help ▸ Error logs** — connection and adapter errors, ready to copy into
+  a bug report.
 - **Help ▸ Check for Updates** — or just wait: OpenTruck checks by itself on
   startup. When a new version is out, you can let it **download and install
   the update for you** (with a progress bar) — OpenTruck closes, updates, and
@@ -131,37 +139,23 @@ operators, and clear codes so they can repair their equipment themselves.
   SmartScreen or by Smart App Control before it could run. OpenTruck verifies
   the download and, when Smart App Control is enforced, warns you before
   closing so the program does not just disappear. In that case use **Open
-  Download Page** and run the installer manually. Until code signing is fully
-  active, Windows may show an "unrecognized app" prompt on a PC that has not
-  seen OpenTruck before; every release can be verified against the published
-  SHA-256 checksum.
+  Download Page** and run the installer manually. Windows may also show an
+  "unrecognized app" prompt on a PC that has not seen OpenTruck before; every
+  release can be verified against the published SHA-256 checksum.
 
-## Code signing and privacy
+## Privacy
 
-- **Privacy.** OpenTruck has no telemetry, analytics, or tracking. Its only
-  network activity is an update check against the **public GitHub Releases
-  API** for this project (silent on startup, or via `Help ▸ Check for
-  Updates`), which sends no personal data. See [`CODE_SIGNING.md`]
-  (CODE_SIGNING.md) for details.
+OpenTruck has no telemetry, analytics, or tracking. Its only network activity
+is an update check against the **public GitHub Releases API** for this project
+(silent on startup, or via **Help ▸ Check for Updates**), which sends no
+personal data.
 
-> **⚠️ Windows Smart App Control / SmartScreen notice.** Because OpenTruck's
-> installer has not yet built up reputation with Windows, **Smart App Control**
-> or **SmartScreen** may block it on some PCs — you may see a "Windows
-> protected your PC" (SmartScreen) or "This app is blocked / has been blocked
-> by Smart App Control" prompt. Until we complete code signing, it may be
-> necessary on a PC that has never run OpenTruck to **temporarily disable**
-> **Smart App Control** (Windows Security ▸ **App & browser control** ▸ Smart
-> App Control) or, for SmartScreen, to click **More info → Run anyway** /
-> **Learn more**, install, and then re-enable it.
->
-> **Note — Caterpillar Comm Adapter 3**
-> CA3 users may need to turn off Memory Integrity for the *adapter driver*, 
-which is a separate thing from the Smart App Control block described above.
->
-> Being blocked is a normal consequence of an unsigned, still-building-
-> reputation app and is not a sign the software is unsafe. You can always
-> verify the SHA-256 checksum published with each release. Please only disable
-> these protections to run software you trust.
+> **Windows Smart App Control / SmartScreen.** Windows may block or warn about
+> an app it has not seen before. If Smart App Control blocks the installer,
+> temporarily turn it off (Windows Security ▸ **App & browser control** ▸
+> Smart App Control), install, then turn it back on; for SmartScreen, click
+> **More info → Run anyway**. You can verify any release against the published
+> SHA-256 checksum. Only disable these protections to run software you trust.
 
 ## If it won't connect
 

@@ -135,7 +135,7 @@ def update_check_enabled() -> bool:
     ON by default (an absent/missing key means enabled). Turning it off only
     disables the silent launch check; Help > Check for Updates always works.
     Kept out of the UI entirely would leave no way to disable the one network
-    request the app makes (privacy — disclosed in CODE_SIGNING.md).
+    request the app makes (privacy — disclosed in README.md).
     """
     return bool(load().get("update_check", True))
 
