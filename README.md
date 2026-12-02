@@ -17,10 +17,10 @@ as if the truck were still connected — every module, fault code and live
 value updates exactly as it did on the road, with no vehicle or adapter
 needed. Handy for reviewing a test drive from the desk.*
 
-![Live graphing window with up to ten parameter charts](docs/screenshots-graphing.png)
+![Live graphing window with ten parameter charts](docs/screenshots-graphing.png)
 
-*Graphing works during playback too: pick up to ten live values and watch
-them together.*
+*Tools ▸ Graphing — pick up to ten live values and watch them side by
+side. Works during playback too.*
 
 ## Who is this software for?
 The goal of this software is to be universal. It is meant to serve as a tool,
@@ -159,30 +159,22 @@ personal data.
 
 ## If it won't connect
 
-- **Check the adapter is listed.** OpenTruck lists every RP1210 adapter it can
-  find on the machine. If yours is missing from the list, its driver is not
-  installed or the cable is not plugged in. Adapters shown as *(32-bit driver)*
-  are supported through a bundled 32-bit helper and work normally.
-- **Send in the log.** **Help ▸ Error logs** shows what happened
-  during each connection attempt - the adapter that was used, the bus settings
-  that were tried, and the adapter's own error message where it gave one. Click
-  **Copy all to clipboard** and paste it into an email. That is usually enough
-  to identify the problem without a second trip to the vehicle.
-- **Run Check Adapter** (Developer ▸ Check Adapter, vehicle plugged in but
-  OpenTruck disconnected). It opens each protocol your adapter supports, one
-  connection at a time, and reports which ones received vehicle data - that
-  distinguishes a rate problem, a wiring/connector problem, a vehicle that
-  puts its diagnostics on another data link, and an adapter being held by
-  other software. The result lands in the same error log, so one email covers
-  everything.
-- **If an adapter connects but the vehicle shows nothing**, also try
-  File ▸ Preferences ▸ Connection ▸ *Open only one connection at a time*,
-  then reconnect - some adapters drop the link as soon as a second connection
-  is opened.
-- **Two different failures.** "No data received" means the adapter connected but
-  the vehicle said nothing - ignition off, wrong socket, or a bus this adapter
-  cannot reach. "No adapter is connected" means the computer could not open the
-  cable at all, which is usually a driver, port or device-in-use problem.
+- **Check the adapter is listed.** If it is missing, its driver is not
+  installed or the cable is not plugged in. Adapters marked *(32-bit driver)*
+  work through a bundled helper.
+- **Send in the log.** **Help ▸ Error logs** shows the adapter, the bus
+  settings tried and the adapter's own error. **Copy all to clipboard** and
+  paste it into an email.
+- **Run Check Adapter.** **Developer ▸ Check Adapter** (vehicle plugged in,
+  OpenTruck disconnected) tests each protocol and reports which ones receive
+  data - a rate or wiring problem, the wrong data link, or another program
+  holding the adapter.
+- **Connected but no data?** Try **File ▸ Preferences ▸ Connection ▸ Open
+  only one connection at a time**, then reconnect.
+- **Two different failures.** "No data received" means the adapter connected
+  but the vehicle said nothing - ignition off, wrong socket, or another bus.
+  "No adapter is connected" means the cable could not be opened - a driver,
+  port or device-in-use problem.
 
 ## License
 
