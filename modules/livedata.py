@@ -310,42 +310,17 @@ PGN_FIELDS: dict[int, list[_F]] = {
         _F("Active Regens (trip)", "i32", 12, 1.0, 0, "{:.0f}", ""),
         _F("Passive Regens (trip)", "i32", 20, 1.0, 0, "{:.0f}", ""),
     ],
-    # Aftertreatment 1 DEF Tank Info (65110, AT1T1I). Byte order per two
-    # independent vendor tables (SSI TULC and QLS+ RC J1939 appendices, both
-    # agreeing with the J1939-71 SPN list): byte 1 = SPN 1761 tank level
-    # (0.4 %/bit), byte 2 = SPN 3031 tank temperature (1 degC/bit, -40 offset),
-    # bytes 3-4 = SPN 3517 level in mm.
-    #
-    # CORRECTED 2026-11-29: this table used to read the level from byte 2 and
-    # the temperature (with the high-resolution 0.03125 scale) from bytes 3-4,
-    # i.e. one byte late on both. The wrongly-ordered read
-    # (f2 36 ff ff ...) printed "DEF Tank Level 21.6 %" for a tank that is
-    # 96.8 % full (byte 1 = 0xF2) and swallowed the 14 degC inlet temperature in
-    # a field the truck leaves not-available (bytes 3-4 = 0xFFFF). The byte-1
-    # reading is the one that behaves like a level: over the capture it holds at
-    # 242 while byte 2 creeps 54 -> 55, i.e. temperature moving under a static
-    # tank. SPN 3517 (mm) stays undecoded - this ECM sends it not-available.
+    # Aftertreatment 1 DEF Tank Info (65110, AT1T1I): byte 1 = SPN 1761 tank
+    # level (0.4 %/bit), byte 2 = SPN 3031 tank temperature (1 degC/bit, -40
+    # offset), bytes 3-4 = SPN 3517 level in mm. SPN 3517 is not decoded.
     0xFE56: [
         _F("DEF Tank Level", "u8", 0, 0.4, 0, "{:.1f}%", ""),
         _F("DEF Temperature", "u8", 1, 1.0, -40, "{:.0f}", "\u00b0C"),
     ],
-    # Aftertreatment 1 DEF Information 1 (64923, AT1DEFI1): the DEF *quality*
-    # group - the concentration is the diluted-DEF signal that DEF tank level
-    # cannot show. Layout from two independent public vendor tables (SSI TULC
-    # application note; QLS+ RC series datasheet), which agree field by field:
-    # byte 1 = SPN 3515 DEF temperature 2 (1 degC/bit, -40 offset), byte 2 =
-    # SPN 3516 DEF concentration (0.25 %/bit, 32.5 % = correct DEF), byte 3 =
-    # SPN 3518 DEF conductivity (1 byte, 5 uSiemens/mm per bit). Confirmed
-    # field-by-field against the authoritative layout in SAE J1939-71 MAR2011
-    # Appendix C (`reference_docs/j1939_71_2011.pdf`, PGN 64923 table): byte 3
-    # is ONE byte, so conductivity is a u8 - reading it as a 16-bit field ate
-    # SPN 3519's FMI byte as well.
-    # Wire-validated: every frame reads
-    # ff 84 ff ff ff f3 ff ff -> concentration 0x84*0.25 = 33.0 %, a textbook
-    # DEF mix, next to the 96.8 % tank level in 65110. Temperature 2 and
-    # conductivity are not-available on that ECM, so they stay unproven on the
-    # wire and are decoded only from the documented layout - they show nothing
-    # when the field is 0xFF.
+    # Aftertreatment 1 DEF Information 1 (64923, AT1DEFI1): the DEF quality
+    # group. Byte 1 = SPN 3515 DEF temperature 2 (1 degC/bit, -40 offset),
+    # byte 2 = SPN 3516 DEF concentration (0.25 %/bit), byte 3 = SPN 3518 DEF
+    # conductivity (one byte, 5 uS/mm per bit).
     0xFD9B: [
         _F("DEF Temperature 2", "u8", 0, 1.0, -40, "{:.0f}", "\u00b0C"),
         _F("DEF Concentration", "u8", 1, 0.25, 0, "{:.2f}", "%"),
@@ -360,7 +335,7 @@ PGN_FIELDS: dict[int, list[_F]] = {
     # Aftertreatment 1 Fuel Control 2 (64869, AT1FC2): SPN 4077 Aftertreatment 1
     # Fuel Pressure 2 at bytes 1-2 (0.1 kPa/bit) and SPN 5456 Aftertreatment 1
     # Hydrocarbon Doser Intake Fuel Temperature at byte 6 (1 degC/bit, -40).
-    # Heard only from the doser controller (SA 0x3D), never from the engine.
+    # Typically sent by the doser controller (SA 0x3D), not the engine.
     0xFD65: [
         _F("AFT Fuel Pressure 2", "i16", 0, 0.1, 0, "{:.1f}", "kPa"),
         _F("HC Doser Intake Temp", "u8", 5, 1.0, -40, "{:.0f}", "\u00b0C"),
@@ -381,7 +356,7 @@ PGN_FIELDS: dict[int, list[_F]] = {
     # Aftertreatment 1 SCR temperatures (64830, AT1SC): SPN 4360 SCR catalyst
     # intake gas temperature at bytes 1-2 and SPN 4363 SCR catalyst outlet gas
     # temperature at bytes 4-5 (note the gap at byte 3), 0.03125 degC/bit,
-    # -273. Only SCR-equipped engines send this group; none captured yet.
+    # -273. Only SCR-equipped engines send this group.
     0xFD3E: [
         _F("SCR Intake Gas Temperature", "i16", 0, 0.03125, -273, "{:.0f}", "\u00b0C"),
         _F("SCR Outlet Gas Temperature", "i16", 3, 0.03125, -273, "{:.0f}", "\u00b0C"),
@@ -406,28 +381,21 @@ PGN_FIELDS: dict[int, list[_F]] = {
         _F("DPF Intake Pressure", "i16", 0, 0.1, 0, "{:.1f}", "kPa"),
         _F("DPF Outlet Pressure", "i16", 2, 0.1, 0, "{:.1f}", "kPa"),
     ],
-    # EGR1 (64916): EGR valve positions and the commanded intake manifold
-    # pressure. In a road test only the EGR 1 valve position
-    # carried values (SPN 27, 0.0025 %/bit, 5.8 -> 10.2 %
-    # through the warm-up); the rest of the group read not-available, so it
-    # stays out until a truck sends it with values.
+    # EGR1 (64916): EGR 1 valve position (SPN 27, 0.0025 %/bit). Other fields
+    # in the group stay undecoded until their layouts are known.
     0xFD94: [
         _F("EGR 1 Valve Position", "i16", 0, 0.0025, 0, "{:.2f}", "%"),
     ],
-    # EGR2 (64765): EGR 2 valve positions plus the commanded fuel-system
-    # pressures. The commanded rail pressure (SPN 5313, 1/256 MPa/bit) is
-    # live on that vehicle (~56 MPa, changing); the valve positions and the
-    # commanded injection control pressure stayed not-available.
+    # EGR2 (64765): EGR 2 valve positions and the commanded fuel rail
+    # pressure (SPN 5313, 1/256 MPa/bit).
     0xFCFD: [
         _F("EGR 2 Valve Position", "i16", 0, 0.0025, 0, "{:.2f}", "%"),
         _F("EGR 2 Valve 2 Position", "i16", 2, 0.0025, 0, "{:.2f}", "%"),
         _F("Commanded Engine Fuel Rail Pressure", "i16", 4, 3.90625, 0,
            "{:.0f}", "kPa"),
     ],
-    # Turbocharger compressor bypass / VGT (64931): the VGT actuator
-    # position (SPN 641, 0.4 %/bit) carries the live value in a road test
-    # (13.2 % at that sample); the bypass commands/positions use the
-    # same group and stay NA-gated.
+    # Turbocharger compressor bypass / VGT (64931): VGT actuator position
+    # (SPN 641, 0.4 %/bit) plus the bypass commands and positions.
     0xFDA3: [
         _F("Turbocharger Compressor Bypass Actuator 1 Command", "i16", 0,
            0.0025, 0, "{:.2f}", "%"),
@@ -479,8 +447,8 @@ PGN_FIELDS: dict[int, list[_F]] = {
         _F("DPF Outlet Gas Temperature (bank 2)", "i16", 2, 0.03125, -273,
            "{:.0f}", "\u00b0C"),
     ],
-    # ACC1 (65135) adaptive cruise: forward-vehicle + set speeds (1 km/h/bit;
-    # SPN 1587 distance scale is not verified, so that field is not decoded).
+    # ACC1 (65135) adaptive cruise: forward-vehicle and set speeds (1 km/h/bit).
+    # The SPN 1587 distance scale is unknown, so that field is not decoded.
     0xFE6F: [
         _F("Speed of Forward Vehicle", "u8", 0, 1.0, 0, "{:.0f}", "km/h"),
         _F("Adaptive Cruise Set Speed", "u8", 2, 1.0, 0, "{:.0f}", "km/h"),
@@ -518,9 +486,9 @@ PGN_FIELDS: dict[int, list[_F]] = {
         _F("Charge Air Cooler Outlet Temperature", "i16", 6, 0.03125,
            -273, "{:.1f}", "\u00b0C"),
     ],
-    # TCW (65174) turbocharger wastegate: wastegate drives 1-4 (SPN
-    # 1188-1191, 1 byte, 0.4 %/bit percent SLOT). SPN 1192 actuator air
-    # pressure scale is not verified, so that field is not decoded.
+    # TCW (65174) turbocharger wastegate: wastegate drives 1-4 (SPN 1188-1191,
+    # one byte, 0.4 %/bit). The SPN 1192 actuator air-pressure scale is
+    # unknown, so that field is not decoded.
     0xFE96: [
         _F("Turbocharger 1 Wastegate Drive", "u8", 0, 0.4, 0, "{:.1f}", "%"),
         _F("Turbocharger 2 Wastegate Drive", "u8", 1, 0.4, 0, "{:.1f}", "%"),

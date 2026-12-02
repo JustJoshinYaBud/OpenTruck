@@ -1,15 +1,14 @@
 """OpenTruck - Cat Data Link (CDL) decode + CdlSession.
 
-Evidence base (a real Cat Data Link capture, 74 buffers / 3 message groups):
-the RP1210 receive buffer is
+The RP1210 receive buffer is
 
-    [0:4]  receive timestamp, little-endian (free-running, NOT wall clock)
+    [0:4]  receive timestamp, little-endian (free-running, not wall clock)
     [4]    MID  - module identifier (0x24 = 36 = "Engine Control #1")
-    [5]    destination (0x00 = broadcast on every message observed)
-    [6]    IID  - instruction identifier (0xF3, 0xFA, 0xFC observed)
+    [5]    destination MID (0x00 = broadcast)
+    [6]    IID  - instruction identifier
     [7:]   data
 
-Keep it that way: decode only what real bytes proved.
+Decode only what the payload structure determines; leave unknown bytes raw.
 """
 from __future__ import annotations
 
@@ -34,18 +33,16 @@ CDL_IID_NAMES: dict[int, str] = {
     82: "Request to broadcast diagnostic codes",
 }
 
-# Identity request/reply IIDs, VERIFIED on the wire (Challenger ML98B capture
-# 2026-11-13): an onboard service interface (MID 13 - the reserved
-# address) polls the engine (MID 36) with
+# Identity request/reply IIDs. An onboard service interface (MID 13 - the
+# reserved address) polls the engine (MID 36) with
 #   [13][36][0x60][iid][sub]   (read request for iid/sub)
 #   [13][36][0x20][iid]        (read request, sub-less - answered at iid)
 # and the engine replies with
 #   [36][13][iid][sub][len][ASCII]   (IID 0xF8 family: sub echoed, then a
 #                                    length byte and the string)
 #   [36][13][iid][len][ASCII]       (IID 0x86: no sub echo)
-# Observed: model "CAT 3056 Engine", serial "35602905", arrangement
-# "11256044IB", part "2312480-00", build date "AUG04", status "NOT
-# PROGRAMMED". Unknown subs are kept under raw keys, never guessed.
+# Identity values include model, serial, arrangement, part number, build
+# date and status. Unknown subs are kept under raw keys.
 IDENTITY_FIELDS: dict[tuple[int, int | None], str] = {
     (0xF8, 0x1C): "model",
     (0xF8, 0x10): "serial",
@@ -53,8 +50,7 @@ IDENTITY_FIELDS: dict[tuple[int, int | None], str] = {
     (0xF8, 0x14): "part_number",
     (0xF8, 0x1A): "status",      # engine status; the MODEL on some machines
     (0x86, None): "build_date",
-    # Additional subs observed in the field captures (2026-11-16). The values
-    # are real wire strings; these names describe their evident content.
+    # Additional identity subs and the content they carry.
     (0xF8, 0x27): "arrangement_full",   # arrangement + part suffix
     (0xF8, 0x49): "part_number_ecu",    # a second (ECU) part number
     (0xF8, 0x4A): "software",           # application / software description
@@ -100,18 +96,15 @@ def describe_iid(iid: int) -> str:
     return CDL_IID_NAMES.get(iid, "IID %d" % iid)
 
 
-# --- CDL transmit: read requests (wire-proven 2026-11-13) -------------- #
-# The CA3's SendMessage takes the raw message bytes [src][dst][IID][data] -
-# no checksum, no length prefix (the adapter framing handles both); wire-
-# proven live on the C6.6 aux engine (reply in ~31 ms). We present as MID 11
-# "Communication Adapter" - the natural ID for an adapter-driven tool, never
-# MID 13 (which may collide with an onboard poller).
+# --- CDL transmit: read requests --------------------------------------- #
+# SendMessage takes the raw message bytes [src][dst][IID][data] - no
+# checksum, no length prefix (the adapter framing handles both). Requests use
+# MID 11 "Communication Adapter", not MID 13, which may collide with an
+# onboard poller.
 TOOL_MID = 0x0B
 
-# The identity reads verified on TWO engine families (C6.6 aux engine and
-# the Challenger ML98B's 3056 - the same subs answered on both, so they are
-# family-standard, not machine-specific). (iid, sub) pairs; sub=None uses
-# the sub-less [0x20] form answered at the IID itself.
+# Identity reads shared across engine families. (iid, sub) pairs; sub=None
+# uses the sub-less [0x20] form answered at the IID itself.
 IDENTITY_REQUESTS: list[tuple[int, Optional[int]]] = [
     (0xF8, 0x1C),   # model
     (0xF8, 0x10),   # serial
@@ -119,8 +112,7 @@ IDENTITY_REQUESTS: list[tuple[int, Optional[int]]] = [
     (0x86, None),   # build date
 ]
 
-# How often each discovered module's fault log is re-read (seconds). The
-# engine answered within ~31 ms live, so this is politeness, not latency.
+# How often each discovered module's fault log is re-read (seconds).
 CODES_POLL_S = 10.0
 
 # How often the engine live-parameter set is re-queued (seconds). One request
@@ -129,7 +121,7 @@ LIVE_POLL_S = 4.0
 
 
 def build_read_request(target: int, iid: int, sub: Optional[int] = None) -> bytes:
-    """One CDL read request in the wire-verified raw framing.
+    """One CDL read request in the raw CDL framing.
 
     Sub form:    [TOOL_MID][target][0x60][iid][sub]  (the identity reads).
     Sub-less:   [TOOL_MID][target][0x20][iid]  (the 0x86 build date; the
@@ -143,8 +135,7 @@ def build_read_request(target: int, iid: int, sub: Optional[int] = None) -> byte
 def build_pid_request(target: int, pid: int) -> bytes:
     """A single-parameter read for a CAT two-byte parameter identifier.
 
-    Same wire shapes the onboard display uses (a real wheel-loader capture):
-    PIDs below 0x100 use the sub-less 0x20 form, all others the
+    PIDs below 0x100 use the sub-less 0x20 form; all others use the
     0x60 high/low form. Read requests only.
     """
     if pid <= 0xFF:
@@ -188,39 +179,33 @@ def _scaled_value(pid: int, raw: int) -> Optional[tuple[str, str, str]]:
     return name, _fmt(raw * scale + offset), unit
 
 
-# The multiplexed "broadcast list" the engine pushes to a polling tool
-# (IID 0xF1, ~1 Hz, observed live on the bus): data = [0x18 type][seq][records to the end of the buffer].
+# The multiplexed "broadcast list" a controller pushes to a polling client
+# (IID 0xF1, about 1 Hz):
+#     data = [0x18 type][seq][records to the end of the buffer]
 # Record = [pid_lo][2-byte LSB value] when the first byte < 0xF0 (so 0x40
 # is PID 0x0040), else [pid_hi][pid_lo][value] with the value length taken
 # from F1_VALUE_LEN. Strict validation: the record walk must consume the
 # data exactly, or the whole block is ignored - never partially decoded.
 F1_TYPE = 0x18
 F1_VALUE_LEN: dict[int, int] = {
-    0xF1: 1,   # observed only as PID 0xF189, value 0x00 (163 blocks)
+    0xF1: 1,   # one-byte value (PID 0xF189)
     0xF4: 2, 0xF5: 2, 0xF6: 2,
     0xFC: 4,
 }
-# PIDs whose presence in an F1 block is wire-proven; the only ones the
-# passive F1 decode may render. Expand only when an F1 block is observed
-# carrying the PID - do not assume the block will ever include the rest
-# of CAT_CDL_LIVE (the C6.6's blocks carried speed and coolant only).
+# PIDs the passive F1 decode may render. Expand only after an F1 block is
+# seen carrying the PID; do not assume a block includes the rest of
+# CAT_CDL_LIVE.
 F1_DECODE_OK = frozenset((0x0040, 0x0044))
 
 
 # --- A2 parameter blocks ------------------------------------------------- #
 # The 0xA2 family is a multiplexed block, not a single value:
 #     [len][block id][records...]      len == len(data) - 1
-# Wire-verified on 6,750 / 6,750 A2 frames of a loader session
-# (and 1,368 / 1,368 and 394 / 394 in the two shorter ones), so the length
-# rule is a hard validation, not a guess: a payload that fails it is ignored.
+# The length must match the remaining payload exactly; a payload that fails
+# that rule is ignored.
 #
-# Only the fields below are decoded, each proven by correlating the block
-# against the same quantity decoded independently from a PID, plus the
-# engine-stopped capture (block 0x01 read 0x0000 stopped, 0x089F = 1103.5 rpm
-# running; block 0x03 held 0x0D = 13 C early and 0x1B = 27 C once warm, the
-# same coolant the 0x0044 poll reported at those moments; its 0x03B9 = 476.5
-# kPa against a polled 477.5 kPa; its torque byte read 43 % against EEC1's
-# 43 %). Everything else in these blocks stays raw.
+# Only the fields with a known block layout are decoded. Everything else in
+# these blocks stays raw.
 A2_FIELDS: dict[tuple[int, int], tuple[tuple[str, int, int, float, str], ...]] = {
     # (block id, payload length) -> ((name, offset, bytes, scale, unit), ...)
     (0x01, 2): (
@@ -243,7 +228,7 @@ def decode_a2_block(data: bytes) -> Optional[tuple[int, bytes]]:
 
 
 def decode_a2_live(data: bytes) -> list[tuple[str, str, str]]:
-    """Decode the A2 block fields proven on the wire -> [(name, value, unit)].
+    """Decode the known A2 block fields -> [(name, value, unit)].
 
     Fields are looked up by (block id, payload length), so an ECM that packs
     its records differently cannot silently shift a value onto the wrong
@@ -274,14 +259,11 @@ def decode_a2_live(data: bytes) -> list[tuple[str, str, str]]:
 def _engine_speed_broadcast(msg: CDLMessage) -> bool:
     """True for the engine's unsolicited engine-speed broadcast.
 
-    The engine also pushes engine speed to the transmission / display about
+    The engine also pushes engine speed to the transmission or display about
     four times a second as ``[dest][iid 0x40][2-byte LSB rpm]``, answering no
-    request. Wire evidence: 1,589 of exactly that shape in the 2026-11-13
-    loader capture, tracking 824-840 rpm at idle. The request gate rejects it
-    by design (an unrequested IID 0x40 message is normally indistinguishable
-    from noise), so the shape AND a plausible value are both required - the
-    same capture holds a ``24 51 40 0000`` (0 rpm) sample that must stay
-    "no value", and 0x8000+ is the fault-identifier range.
+    request. The request gate rejects unrequested IID 0x40 traffic by default,
+    so the message shape and a plausible value are both required. Zero and
+    the 0x8000+ fault-identifier range stay "no value".
     """
     if msg.iid != 0x40 or msg.dest in (0, msg.mid) or len(msg.data) < 2:
         return False
@@ -292,14 +274,8 @@ def _engine_speed_broadcast(msg: CDLMessage) -> bool:
 def decode_f1_block(data: bytes) -> Optional[dict[int, int]]:
     """Parse an IID 0xF1 multiplexed parameter block into {pid: raw LSB}.
 
-    WIRE-PROVEN (live session, ground truth = the operator's
-    throttle actions and the screen values seen alongside them): speed
-    read 775 RPM at low idle
-    and 2000 at high idle, coolant 40-53 C through the warm-up, and the
-    shutdown sample carried raw 0x8018 - a Fault Identifier, caught by the
-    same FID rule as the single-parameter path.
-
-    Returns None (and nothing is decoded) unless the whole block parses.
+    Every record must be well-formed and the whole block must parse; otherwise
+    None is returned and no values are decoded.
     """
     if len(data) < 3 or data[0] != F1_TYPE:
         return None
@@ -327,7 +303,7 @@ def decode_f1_block(data: bytes) -> Optional[dict[int, int]]:
 def decode_live_reply(iid: int, data: bytes) -> Optional[tuple[int, str, str, str]]:
     """Decode a CDL parameter reply into (pid, name, value, unit) or None.
 
-    Two documented reply shapes, both proven on the wire:
+    Two reply shapes:
       * PID high byte 0x00: reply IID is the PID low byte, data is the value;
       * PID high byte != 0: reply IID is the PID high byte, data starts with
         the PID low byte, then the value.
@@ -338,15 +314,8 @@ def decode_live_reply(iid: int, data: bytes) -> Optional[tuple[int, str, str, st
     e.g. $8000-$801F for engine speed/coolant/oil pressure) is a sensor
     fault, not data: rejected the same way. PIDs in ``CAT_CDL_SIGNED`` have
     published negative ranges (coolant, oil pressure) and decode signed.
-    Anything else returns None and stays raw.
-
-    Byte order is WIRE-PROVEN, not manual-quoted (2026-11-14 C6 ACERT field
-    test, key on / engine off): coolant replied ``19 00`` = 25 C and oil
-    pressure ``05 00`` = 2.5 kPa LSB-first, where the previous MSB-first
-    decode displayed 6400 C and 92 psi. The loader capture agrees
-    (hourmeter ``5D 26`` = 9821 h, 7 h from the display's 0xFC20 hours
-    parameter 9814; MSB-first would put them 1792 h apart). The manuals'
-    "most significant byte first" wording never matched a nonzero value.
+    Anything else returns None and stays raw. Values are assembled
+    little-endian (LSB first).
     """
     if not data:
         return None
@@ -373,10 +342,9 @@ def _named_raw_reply(iid: int, data: bytes):
 
     Same reply shapes as ``decode_live_reply`` (the PID low byte is the IID's
     payload echo for high PIDs, or the IID IS the PID for single-byte ones).
-    A parameter in ``CAT_CDL_PID_NAMES`` renders by name with its raw bytes -
-    its scale is per-controller parameter-attribute data, so any number we
-    displayed would be a guess (the raw bytes are the evidence). Returns the
-    ``decode_live_reply`` tuple shape or None.
+    A parameter in ``CAT_CDL_PID_NAMES`` renders by name with its raw bytes;
+    its scale is per-controller parameter-attribute data, so no number is
+    invented. Returns the ``decode_live_reply`` tuple shape or None.
     """
     if not data:
         return None
@@ -391,26 +359,21 @@ def _named_raw_reply(iid: int, data: bytes):
 def decode_codes(data: bytes) -> list[dict]:
     """Decode a PID 0x0082 "Diagnostic Codes" reply payload.
 
-    LIVE + DOCUMENTED (wire evidence 2026-11-13): [len][record]... with each record [CID hi][CID lo]
-    [flags+FMI], max 9 codes. CID is MSB-first (the manual's CID 501-09
-    example, and both live CIDs land on real sensors). The third byte is
-    flags+FMI, NOT a plain FMI: every live byte carries FMI 3 in the low
-    bits (unplugged sensor = voltage above normal), while the top 3 bits
-    differ per key cycle (0, 1, 2 across three reads - status or occurrence
-    count, NOT determined). The FMI is read as the low 5 bits (the CDL FMI
-    table runs to 21, which a 4-bit field could not express) and the whole
-    byte is kept verbatim in "occ" - recorded, never guessed.
+    Payload is ``[count][record]...``; each record is ``[cid hi][cid lo]
+    [flags/FMI]``. The CID is big-endian. The final byte carries the FMI in
+    its low five bits (CDL FMI values exceed four bits); the upper bits are
+    not interpreted and are preserved in ``occ``.
     """
-    n = data[0] if data else 0
-    body = data[1:1 + n]
+    count = data[0] if data else 0
+    records = data[1:1 + count]
     out: list[dict] = []
-    for i in range(0, len(body) - 2, 3):
-        cid = (body[i] << 8) | body[i + 1]
-        fb = body[i + 2]
+    for i in range(0, len(records) - 2, 3):
+        cid = int.from_bytes(records[i:i + 2], "big")
+        flags_fmi = records[i + 2]
         out.append({
             "spn": cid,
-            "fmi": fb & 0x1F,
-            "occ": fb,                    # the raw flags+FMI byte, verbatim
+            "fmi": flags_fmi & 0x1F,
+            "occ": flags_fmi,             # raw flags/FMI byte
             "num": f"CID {cid}",
             "desc": CAT_PID.get(cid) or f"CID {cid}",
         })
@@ -420,11 +383,8 @@ def decode_codes(data: bytes) -> list[dict]:
 def cdl_fmi_name(fmi: int) -> str:
     """Failure-mode text for a CAT CDL FMI - NOT the J1939 FMI list.
 
-    CDL FMI 0 is "High", not "data valid but above normal"; using the J1939
-    table for CDL codes would mislabel every one of them (TODO 55 rule: CDL
-    FMI is a separate vocabulary). Used once the IID 15 diagnostic-code
-    decode lands; staged now so the codes path never ships with the wrong
-    table.
+    CDL FMI 0 is "High", not "data valid but above normal"; CDL uses its own
+    FMI vocabulary, so the J1939 table must not be substituted.
     """
     return CAT_CDL_FMI.get(fmi, "FMI %d" % fmi)
 
@@ -447,7 +407,7 @@ def format_wire(raw: bytes) -> str:
 class CDLMessage:
     """One decoded CDL message (see the module docstring for the layout)."""
     mid: int               # module identifier (0x24 = 36 = Engine Control #1)
-    dest: int              # destination MID (0 = broadcast, all observed)
+    dest: int              # destination MID (0 = broadcast)
     iid: int              # instruction identifier
     data: bytes           # everything after the IID, verbatim
     raw: bytes             # the whole message as received (mid..end, no ts)
@@ -463,8 +423,8 @@ def from_rp1210_buffer(buf, n: int) -> Optional[CDLMessage]:
     """Decode one CDL message from an RP1210 'CAT'-protocol ReadMessage buffer.
 
     Returns None when the buffer is empty or too short to carry the header.
-    No checksum is verified: the CA3 delivers none to verify (see module
-    docstring), and a buffer we cannot explain is logged raw, not guessed.
+    No checksum is verified because the adapter delivers none; a buffer that
+    cannot be parsed is logged raw.
     """
     if n < 7:                      # ts(4) + mid(1) + dest(1) + iid(1)
         return None
@@ -486,17 +446,14 @@ class CdlModule:
         self.mid = mid
         self.make = "CAT"          # friendly_make() maps it straight through
         self.model: Optional[str] = None
-        # Identity strings read from the wire (IDENTITY_FIELDS above); a
-        # CDL engine can name itself "CAT 3056 Engine" with its serial,
-        # arrangement, part number and build date. Unknown identity subs
-        # land under "iid_0xNN_sub_0xNN" keys - kept, shown, never guessed.
+        # Identity strings reported by the controller (IDENTITY_FIELDS
+        # above): model, serial, arrangement, part number and build date.
+        # Unknown identity subs land under "iid_0xNN_sub_0xNN" keys.
         self.identity: dict[str, str] = {}
-        # Diagnostic codes read back on demand (PID 0x0082, wire-proven
-        # 2026-11-13): the reply is the module's fault-log snapshot; a
-        # healthy engine answers len=0 (which is real evidence, so an empty
-        # list is genuine). The active/logged status bits in the flags byte
-        # are NOT yet understood, so every reported code is shown under
-        # active_dtcs; the raw flags byte rides along in each entry's "occ".
+        # Diagnostic codes read on demand (PID 0x0082). Each reply is the
+        # module's current fault-log snapshot; no records means it is clear.
+        # Until the flags byte is decoded, every code is listed as active and
+        # the raw byte is kept in "occ".
         self.active_dtcs: list = []
         self.previous_dtcs: list = []
         self.messages = 0
@@ -516,7 +473,7 @@ class CdlModule:
         return f"{cdl_mid_name(self.mid)} (Cat Data Link)"
 
     def describe(self) -> str:
-        """Module line for the support log: traffic + any wire-read identity."""
+        """Module line for the support log: traffic and reported identity."""
         seen = ", ".join(
             "%s (%s)" % (describe_iid(iid), self.iids[iid])
             for iid in sorted(self.iids))
@@ -530,18 +487,18 @@ class CdlModule:
 
 
 class CdlSession:
-    """Receive-side CDL state: MID-keyed modules + wire-read identities."""
+    """Receive-side CDL state: MID-keyed modules and reported identities."""
 
     def __init__(self) -> None:
         self.modules: dict[int, CdlModule] = {}
         self.live: dict[int, dict[str, tuple[str, str]]] = {}
         self.vin: str = ""
         self.messages = 0
-        # Read requests OBSERVED on the wire, keyed (responder, iid, sub):
-        # when the reply arrives we know its shape is an identity answer.
+        # Outstanding read requests, keyed (responder, iid, sub). The reply
+        # shape tells the decoder it is an identity answer.
         self._pending: set[tuple[int, int, Optional[int]]] = set()
-        # Active polling (wire-proven 2026-11-13): identity on demand + codes.
-        # The app registers the transmitter and calls poll_tick() on a
+        # Active polling: identity on demand, then codes. The app registers
+        # the transmitter and calls poll_tick() on a
         # timer; one request goes out per tick so the poll stays a rounding
         # error next to the machine's own heartbeat traffic.
         self._send: Optional[Callable[[bytes], Optional[int]]] = None
@@ -635,9 +592,9 @@ class CdlSession:
             return
         data = self._queue.pop(0)
         # Register our own request so its reply is recognisable as an
-        # answer (exactly what handle() does for requests we OBSERVE on the
-        # wire): the 0x86 sub-less reply form only decodes when the request
-        # is known. The 0xF8 sub-echo form decodes on shape alone.
+        # answer, exactly as handle() does for another poller's request: the
+        # 0x86 sub-less reply form only decodes when the request is known.
+        # The 0xF8 sub-echo form decodes on shape alone.
         if len(data) >= 4 and data[2] == 0x60 and len(data) >= 5:
             self._pending.add((data[1], data[3], data[4]))
         elif len(data) >= 4 and data[2] == 0x20:
@@ -653,18 +610,16 @@ class CdlSession:
             self._queue.clear()
 
     def _codes_from_reply(self, msg: CDLMessage) -> None:
-        """A PID 0x0082 answer addressed to us: replace the module's
-        fault-log snapshot (LIVE-VERIFIED shapes only - see decode_codes)."""
+        """Replace the module's fault-log snapshot from a PID 0x0082 reply."""
         self.modules[msg.mid].active_dtcs = decode_codes(msg.data)
 
     def _identity_from_reply(self, msg: CDLMessage) -> None:
-        """Attach wire-read identity strings to the sending module.
+        """Attach identity strings reported by the sending module.
 
-        Evidence-based: only IID 0xF8 replies with a sub echo and
-        a declared ASCII length, and sub-less replies to an observed 0x20
-        request (the 0x86 build-date form). Everything else is left alone -
-        the parameter broadcasts (0xA2 family) have a different shape and
-        must never be scraped as identity.
+        Only IID 0xF8 replies with a sub echo and a declared ASCII length,
+        and sub-less replies to a tracked 0x20 request (the 0x86 build-date
+        form), are accepted. Parameter broadcasts (0xA2) have a different
+        shape and are never scraped as identity.
         """
         mod = self.modules[msg.mid]
         if msg.iid == 0xF8 and len(msg.data) >= 2 and msg.dest != 0:
@@ -697,13 +652,10 @@ class CdlSession:
                     key = IDENTITY_FIELDS.get((msg.iid, None),
                                                "iid_0x%02X" % msg.iid)
                     mod.identity[key] = text
-        # `model` is the surface the identity cascade reads ("the model a
-        # controller reports about itself"); the raw wire strings land in
-        # `identity`. Keep them in step: a CAT machine answers sub 0x1A with
-        # its MODEL ("938H") and every IDENTITY_FIELDS model sub lands under
-        # the "model" key, so without this the machine named itself on the
-        # data link and the identification never looked it up (found
-        # replaying a CDL capture through the panel).
+        # `model` is the surface the identity cascade reads; the reported
+        # strings stay in `identity`. Keep them in step: a machine can answer
+        # sub 0x1A with its model, and every IDENTITY_FIELDS model sub lands
+        # under the "model" key.
         if mod.identity.get("model"):
             mod.model = mod.identity["model"]
 
@@ -721,17 +673,17 @@ class CdlSession:
             msg = from_rp1210_buffer(raw, len(raw))
         if msg is None:
             return None
-        # Remember read requests seen on the wire (requests from any polling
-        # tool), so the replies are recognisable as answers.
+        # Remember outstanding read requests (ours or another poller's), so
+        # the replies are recognisable as answers.
         if msg.iid == 0x60 and len(msg.data) >= 2:
             self._pending.add((msg.dest, msg.data[0], msg.data[1]))
         elif msg.iid == 0x20 and msg.data:
             self._pending.add((msg.dest, msg.data[0], None))
         if msg.mid == TOOL_MID:
-            # Our OWN transmission, seen again when a capture is replayed (a
-            # live session never receives its own sends). Its only purpose is
-            # the request bookkeeping above - registering it as a module put
-            # a phantom "MID 011 (CDL)" in the component list.
+            # Our own transmission, seen again when a capture is replayed (a
+            # live session never receives its own sends). It is only needed
+            # for the request bookkeeping above; registering it as a module
+            # would add a phantom "MID 011 (CDL)" to the component list.
             return None
         mod = self.modules.setdefault(msg.mid, CdlModule(msg.mid))
         mod.messages += 1
@@ -747,11 +699,9 @@ class CdlSession:
             for name, value, unit in decode_a2_live(msg.data):
                 self.live.setdefault(msg.mid, {})[name] = (value, unit)
         # Live parameter replies are addressed to the requester and only count
-        # when they ANSWER a read request we observed (the onboard display's
-        # 0x20/0x60 poll or our own). Without that gate a message that merely
-        # reuses an IID equal to a PID low byte is misread as a value - the
-        # loader capture's periodic engine-to-transmission `24 51 400000`
-        # (IID 0x40, no request) would otherwise show "Engine Speed 0".
+        # when they answer a tracked read request (ours or another poller's).
+        # Without that gate, an unrelated message whose IID matches a PID low
+        # byte is misread as a value.
         if msg.dest and msg.dest != msg.mid:
             answered = ((msg.mid, msg.iid, None) in self._pending
                         or (msg.data and
@@ -772,14 +722,11 @@ class CdlSession:
                 # branch must stay reachable whenever the single-parameter
                 # decode above did not produce a value - otherwise polling
                 # 0xF118 would silently stop the F1 blocks rendering.
-                # The multiplexed "broadcast list" the engine pushes to a
-                # polling client (MID 13; an onboard display could use it
-                # too): ~1 Hz parameter blocks that the CDL client sees
-                # because it hears the whole bus. Not a reply to any
-                # request, so the
-                # request gate does not apply - the block's strict
-                # structure IS the evidence (decode_f1_block). Only the
-                # PIDs actually observed inside F1 blocks are rendered.
+                # The multiplexed "broadcast list" a controller pushes to a
+                # polling client: about 1 Hz parameter blocks. It is not a
+                # reply to any request, so the request gate does not apply;
+                # decode_f1_block's strict structure check is enough. Only
+                # the PIDs in F1_DECODE_OK are rendered.
                 recs = decode_f1_block(msg.data)
                 if recs:
                     for pid in F1_DECODE_OK:

@@ -3,7 +3,7 @@
 Talks to 2008+ cars and light/medium pickups on the 16-pin J1962 DLC:
 11-bit CAN ids at 500 kbit/s, requests to the functional id 0x7DF, responses
 from 0x7E8-0x7EF. Everything runs over the RAW-CAN RP1210 client using the
-wire formats observed on 11-bit CAN vehicles:
+wire formats for 11-bit CAN vehicles:
 
   RX: [0:4] timestamp ms LE | [4] flag (01 = 29-bit, 00 = 11-bit)
       | 29-bit: [5:9] id big-endian, [9:] 8 data bytes
@@ -89,11 +89,11 @@ class OBD2Session:
         self.live: dict[str, Tuple[object, str]] = {}   # label -> (value, unit)
         self.live_by_ecu: dict[int, dict[str, Tuple[object, str]]] = {}
         # Optional raw-frame sink (one text line per CAN frame). The GUI sets
-        # this to write an analysis capture of everything on the DLC.
+        # this to write a frame log of everything on the DLC.
         self.frame_logger: Optional[Callable[[str], None]] = None
 
     def _log_raw(self, direction: str, can_id: int, data: bytes) -> None:
-        """Hand one raw frame to the capture sink, if one is attached."""
+        """Hand one raw frame to the frame-log sink, if one is attached."""
         if self.frame_logger is None:
             return
         try:
@@ -145,7 +145,7 @@ class OBD2Session:
             can_id = int.from_bytes(buf[5:7], "big")
             data = buf[7:]
             # Log EVERY frame on the DLC (including other modules' chatter)
-            # before the OBD-only filter, so a capture really is the wire.
+            # before the OBD-only filter, so the log contains every frame.
             self._log_raw("RX", can_id, data)
             if can_id not in OBD_RESP_RANGE:
                 continue
@@ -334,14 +334,14 @@ class OBD2Session:
         """Store a Mode 09 0A ECU-name reply (shared by both transports).
 
         A J1979 record is ``49 0A <number of data items> <name>``: the count
-        byte is 01 on every ECU seen so far, and leaving it in put a control
-        character in front of the name ("\x01ECM -EngineControl", live-verified
-        on a 2013 Ram 1500). The name itself may contain NUL separators, e.g.
-        "ECM\0-EngineControl", which read much better as spaces.
+        byte is normally 01, and leaving it in puts a control character in
+        front of the name ("\x01ECM -EngineControl"). The name itself may
+        contain NUL separators, e.g. "ECM\0-EngineControl", which read much
+        better as spaces.
         """
         # Mode 09's positive response byte is 0x49 (0x09 + 0x40). 0x4A is mode
-        # 0A, and testing for it here silently rejected every real ECU-name
-        # reply on both transports until the first live ELM test.
+        # 0A, and testing for it here would reject every ECU-name reply on
+        # both transports.
         if len(resp) < 2 or resp[0] != 0x49 or resp[1] != 0x0A:
             return
         name = _ident_text(_without_count_byte(resp[2:]))

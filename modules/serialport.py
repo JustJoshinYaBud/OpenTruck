@@ -162,11 +162,10 @@ class SerialPort:
         # MAXDWORD interval + BOTH totals zero is the documented non-blocking
         # recipe: ReadFile returns at once with whatever has arrived, so the
         # caller owns the deadline.
-        # A non-zero constant here does NOT mean "wait up to N ms for the first
-        # byte" - ReadFile blocks for the whole constant, every call. With the
-        # 200 ms this port used to set, every ELM exchange cost 200 ms even for
-        # a bare `AT I` (measured: 203 ms/request, 34-PID sweep 6.9 s), which is
-        # what made OBD live data crawl.
+        # A non-zero constant here does not mean "wait up to N ms for the first
+        # byte"; ReadFile blocks for the whole constant on every call. A short
+        # non-zero value makes every ELM exchange pay that delay, which slows
+        # live data badly.
         timeouts.ReadIntervalTimeout = 0xFFFFFFFF
         timeouts.ReadTotalTimeoutMultiplier = 0
         timeouts.ReadTotalTimeoutConstant = 0

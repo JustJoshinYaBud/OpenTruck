@@ -49,7 +49,7 @@ DEFAULT_TOOL_SA = 0xF9          # "off-board diagnostics tool #1"
 
 # Standard identification DIDs (ISO 14229-1 Annex C / common OEM use).
 DID_VIN = 0xF190                # Vehicle Identification Number
-DID_VIN_ALT = 0xF194            # OBSERVED OEM practice, not the standard:
+DID_VIN_ALT = 0xF194            # common OEM practice, not the standard:
                                 # 0xF194 is officially systemSupplierECUSoftwareNumber,
                                 # but some suppliers store the VIN there, so it is
                                 # probed as a fallback after 0xF190 fails.

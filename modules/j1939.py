@@ -43,9 +43,8 @@ class PGN(IntEnum):
     VI              = 0xFEEC     # 65260  Vehicle Identification (VIN)
     SOFTWARE_ID     = 0xFEDA     # 65242  Software Identification (SPN 234)
     ECU_ID          = 0xFDC5     # 64965  ECU Identification Information (part/serial/location/type)
-    # NOTE: 65005 (0xFDED) is "Utility Total AC Energy", NOT ECU ID - a
-    # long-standing wrong constant here meant the tool requested/parsed the
-    # wrong PGN and never saw real ECU part/serial. Guarded by check_j1939.
+    # NOTE: 65005 (0xFDED) is "Utility Total AC Energy", not ECU ID.
+    # Guarded by check_j1939.
     ACK             = 0x00E800   # 59392  Acknowledgement (J1939-73)
     # --- live data examples (for later) ---
     EEC1            = 0xF004     # 61444  engine speed / driver demand torque
@@ -64,9 +63,9 @@ class PGN(IntEnum):
     RC              = 0xFEE1     # retarder config: reference retarder torque
     EC1             = 0xFEE3     # engine config: idle speed, reference torque
     AT1TI           = 0xFD79     # 64889  DPF regeneration trip statistics
-    # SCR gas sensors. Both are BROADCAST PGNs but no captured truck has ever
-    # emitted them, so they ride the request rotation: asking costs one frame
-    # and is the only way to learn whether an SCR-equipped chassis answers.
+    # SCR gas sensors. Both are broadcast PGNs but rarely emitted, so they
+    # ride the request rotation: asking costs one frame and shows whether an
+    # SCR-equipped chassis answers.
     AT1IG1          = 0xF00E     # 61454  aftertreatment 1 intake gas 1 (NOx / O2)
     AT1OG1          = 0xF00F     # 61455  aftertreatment 1 outlet gas 1 (NOx / O2)
 
@@ -702,15 +701,14 @@ def offboard_tool_name(identity: int = TOOL_IDENTITY) -> bytes:
 
 
 # Preferred source addresses (SAE J1939-71 "Global Preferred Addresses").
-# Used as a *fallback* label for a module whose NAME (address-claim) was
-# never captured and that has no Component Identification - the NAME/CI
-# identity always wins. Complete assigned set: 0-89, then 248-253 (tools/
-# logger/reserved); 128-247 are arbitrary/dynamic addresses and 255 is the
-# GLOBAL destination, so neither is a claimable source-address label.
+# Used as a fallback label for a module that has not sent a NAME
+# (address-claim) and has no Component Identification; NAME/CI identity
+# always wins. Complete assigned set: 0-89, then 248-253 (tools/logger/
+# reserved). Addresses 128-247 are arbitrary/dynamic and 255 is the GLOBAL
+# destination, so neither is a claimable source-address label.
 #
 # NOTE: these are preferences, not guarantees. ECUs may use any address and
-# OEMs reuse them (one truck's 0x0F really is the engine retarder; another
-# puts a brake controller there), which is why this is only a last resort.
+# OEMs reuse them, which is why this is only a last resort.
 PREFERRED_ADDRESS_NAMES = {
     0x00: 'Engine #1',
     0x01: 'Engine #2',
@@ -890,10 +888,9 @@ def parse_dm_payload(data: bytes) -> tuple[dict, list[DTC]]:
 # --------------------------------------------------------------------------- #
 # J1939-73 read-only diagnostics: DM4 / DM5 / DM8 / DM10 / DM19             #
 #                                                                             #
-# Byte layouts from SAE J1939-73 SEP2006 sections 5.7.4 / 5.7.5 / 5.7.8 /#
-# 5.7.10 / 5.7.19). These messages are on-request only, so no capture of ours #
-# has ever carried one until we started asking - every value that is NOT      #
-# standard-decoded is reported raw, never guessed (the standing decode rule).
+# Byte layouts: SAE J1939-73 SEP2006 sections 5.7.4 / 5.7.5 / 5.7.8 /
+# 5.7.10 / 5.7.19. These messages are on-request only; any value that is not
+# standard-decoded is reported raw.
 # --------------------------------------------------------------------------- #
 
 #: DM5 byte 3 - OBD compliance (J1939-73 5.7.5.3, SPN 1220), 2006 table.
@@ -994,9 +991,8 @@ def decode_dm4(data: bytes) -> list[dict]:
     parameters = 12 required + manufacturer bytes), then per record the
     4-byte DTC, torque mode (SPN 899), boost (SPN 102), engine speed
     (SPN 190, 2 bytes) and the rest of the required/manufacturer parameters.
-    Only the DTC and the engine speed (0.25 rpm/bit, the same scale verified
-    on the wire in EEC1) are decoded; every other parameter stays raw hex,
-    recorded but never guessed.
+    Only the DTC and the engine speed (0.25 rpm/bit, matching EEC1) are
+    decoded; every other parameter stays raw hex.
     """
     records = []
     off = 0

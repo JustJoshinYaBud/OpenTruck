@@ -56,7 +56,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 # =============================================================================
 # 1. Tables - ISO 14229-1:2013 (entries the 2020 edition adds are marked
-#    inline; mixed-edition entries are labelled, never guessed)
+#    inline; mixed-edition entries are labelled)
 # =============================================================================
 
 #: Request SID -> service name (ISO 14229-1 Table 2).

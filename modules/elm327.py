@@ -199,11 +199,10 @@ class ElmLink:
             if text and text[0] in "A0123456789" and len(text) <= 3:
                 number = text[-1]
                 if number == "0":
-                    # "A0" = automatic search has not locked a protocol yet,
-                    # which is what a real adapter answers until the first
-                    # request completes (verified: ATDP then reads "AUTO").
-                    # Treating it as "not CAN" dropped headers and broke every
-                    # later parse, so keep the defaults and ask again next time.
+                    # "A0" means the automatic search has not locked a
+                    # protocol yet, which an adapter can answer until the
+                    # first request completes. Treating it as "not CAN" would
+                    # drop headers, so keep the defaults and ask again later.
                     return
                 self.protocol = text
                 # 6/7/8/9 = ISO 15765-4 CAN; 1-5 = the legacy J1850/ISO/KWP set.

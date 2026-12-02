@@ -15,8 +15,8 @@ RP1210_ReadMessage buffer for the J1708 protocol (RP1210B):
     [4]   MID (message identifier = source address, 128..255 for J1587)
     [5:]  data = one or more PID(1 byte) + parameter-data pairs
 
-    The MID byte sits at offset 4 (confirmed against real adapter captures);
-    everything downstream (PID parse + decode) is standard J1587.
+    The MID byte sits at offset 4; everything downstream (PID parse and
+    decode) is standard J1587.
 
 J1587 PID length rule (lets us parse the data without a full PID table):
     0..127   -> 1 data byte follows
@@ -210,10 +210,9 @@ DIAGNOSTIC_PIDS = frozenset({193, 194, 195, 196, 197, 198})
 
 # Link-layer escape markers, not parameters. J1587 reserves 254 as the data
 # link escape (multipacket/transport signalling; 510 is the page-2 twin) and
-# 255 as extension. Letting them fall into the live store shows raw escape
-# bytes as huge nonsense numbers (seen on a J1708 capture whose transport
-# frames arrive as PID-254 messages), so they are skipped before decode -
-# the same treatment the diagnostic request/response PIDs get.
+# 255 as extension. Letting them fall into the live store would show raw
+# escape bytes as nonsense numbers, so they are skipped before decode, just
+# like the diagnostic request/response PIDs.
 LINK_LAYER_PIDS = frozenset({254, 255, 510})
 
 
@@ -226,11 +225,10 @@ class J1708Message:
     raw: bytes = b""          # the adapter's data field verbatim (checksum stripped)
 
     def to_log_line(self) -> str:
-        # Log the adapter's raw data field, NOT the re-serialized params. The
+        # Log the adapter's raw data field, not the re-serialized params. The
         # length byte of a variable-length PID (192-255) is consumed by
-        # parse_params and is NOT part of any param's data, so re-serializing
-        # silently drops it - which made PID 194 fault lists unrecoverable from
-        # a capture (the "n" byte vanished and the records looked truncated).
+        # parse_params and is not part of any param's data; re-serializing
+        # would drop it and make the records look truncated.
         body = self.raw if self.raw else b"".join(
             bytes([pid]) + d for pid, d in self.params)
         return f"J1708 {self.mid:02X}:{body.hex().upper()}"
