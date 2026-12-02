@@ -10,9 +10,17 @@ plugs into the truck's diagnostic port through an RP1210 adapter (the same
 kind of box diesel shops use) and tells you what the computers on the vehicle
 are saying — in plain English, not dealer-tool prices.
 
-![OpenTruck main window showing vehicle identity, fault codes and live data](docs/screenshots-main.png)
+![OpenTruck replaying a saved log with vehicle identity, fault codes and live data](docs/screenshots-main.png)
+
+*Replay a saved log in real time. OpenTruck plays a recorded test drive back
+as if the truck were still connected — every module, fault code and live
+value updates exactly as it did on the road, with no vehicle or adapter
+needed. Handy for reviewing a test drive from the desk.*
 
 ![Live graphing window with up to ten parameter charts](docs/screenshots-graphing.png)
+
+*Graphing works during playback too: pick up to ten live values and watch
+the last 20 seconds of the drive.*
 
 ## Who is this software for?
 The goal of this software is to be universal. It is meant to serve as a tool,
