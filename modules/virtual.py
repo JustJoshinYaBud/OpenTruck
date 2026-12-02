@@ -22,6 +22,38 @@ economy (inverse scaling) and adds kW -> hp.
 from __future__ import annotations
 
 
+# How far below barometric a running engine's manifold pressure may sit
+# before the reading can only be a gauge value: an unthrottled diesel holds
+# manifold pressure near barometric at idle, and a controller that reports
+# boost in the manifold field reads near zero there (20 kPa against 96 kPa
+# on the X15 capture).
+MANIFOLD_BELOW_BARO_KPA = 40.0
+
+
+def manifold_reads_gauge(live: dict):
+    """True / False once the manifold field's kind is known, None if not yet.
+
+    True: the engine is running and the manifold reading sits far below
+    barometric - impossible for an absolute reading, so it is a gauge value.
+    False: the reading tracks barometric within 10 kPa at idle - absolute.
+    """
+    rpm = _first(live, "Engine Speed")
+    if not rpm or (_val(live, rpm) or 0) <= 200:
+        return None
+    mp = _first(live, "Intake Manifold Pressure")
+    bp = _first(live, "Barometric Pressure")
+    if not (mp and bp):
+        return None
+    m, b = _val(live, mp), _val(live, bp)
+    if m is None or b is None:
+        return None
+    if m <= b - MANIFOLD_BELOW_BARO_KPA:
+        return True
+    if m >= b - 10.0:
+        return False
+    return None
+
+
 def _val(mapping: dict, name: str):
     """Float value of ``mapping[name]`` (dropping the unit), or None."""
     try:
@@ -37,8 +69,15 @@ def _first(mapping: dict, *names: str):
     return None
 
 
-def compute_live(live: dict) -> dict:
-    """Return derived parameters ``{name: (value_str, unit)}``."""
+def compute_live(live: dict, map_is_gauge: bool = False) -> dict:
+    """Return derived parameters ``{name: (value_str, unit)}``.
+
+    ``map_is_gauge``: the controller publishes a boost (gauge) reading in
+    the manifold-pressure field rather than absolute pressure - decided
+    once per connection by ``manifold_reads_gauge`` and kept, because at
+    high boost a gauge reading rises above barometric and the two formulas
+    no longer agree.
+    """
     out: dict[str, tuple[str, str]] = {}
 
     # --- Instantaneous fuel economy (L/100km) ------------------------------ #
@@ -79,7 +118,13 @@ def compute_live(live: dict) -> dict:
         if mp and bp:
             m, b = _val(live, mp), _val(live, bp)
             if m is not None and b is not None and m >= 50.0:
-                out["Boost (gauge)"] = (f"{m - b:.1f}", "kPa")
+                if map_is_gauge:
+                    # This controller publishes a GAUGE value in the manifold
+                    # field (decided once per connection, see manifold_reads_gauge):
+                    # it is the boost reading itself, at any load.
+                    out["Boost (gauge)"] = (f"{m:.1f}", "kPa")
+                else:
+                    out["Boost (gauge)"] = (f"{m - b:.1f}", "kPa")
 
     # --- Engine torque (Nm) and power (kW) --------------------------------- #
     tp = _first(live, "Actual Engine Torque")

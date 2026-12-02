@@ -34,7 +34,7 @@ from framesource import FrameSource, LoggingSource, ReplaySource
 from lookup.manufacturers import manufacturer_name, friendly_make
 from modules.j1708 import J1708Session
 from modules.cdl import CdlSession
-from modules.virtual import compute_live
+from modules.virtual import compute_live, manifold_reads_gauge
 
 TOOL_ADDRESS = 0xF9   # J1939 "off-board diagnostics tool #1" source address
 NULL_ADDRESS = 0xFF   # J1939 reserved "global/null" source address (never a real ECU)
@@ -106,8 +106,12 @@ def _decode_ascii_fields(payload: bytes) -> list[str]:
 
 
 class Module:
-    def __init__(self, address: int) -> None:
+    def __init__(self, address: int, session=None) -> None:
         self.address = address
+        # Owning session (optional: guards build bare Modules). It carries the
+        # VIN/PIN, so `label` can resolve the engine MODEL from the offline
+        # identifier tables instead of only echoing the ECM's CI string.
+        self._session = session
         self.name = None                # decoded j1939.Name
         self.active_dtcs: list[dict] = []
         self.previous_dtcs: list[dict] = []
@@ -187,6 +191,17 @@ class Module:
 
         if self.model:
             model = self.model.strip()
+
+        # Engine MODEL only (owner rule 2026-12-02): when the vehicle identifier
+        # decodes a model, that is the model shown everywhere - panel,
+        # component list, Graphing window and report. The ECM's own CI string
+        # is the fallback. Ratings (power/torque/speed) never come from here;
+        # they stay the engine's own broadcast. The raw CI string is still on
+        # the module and in its tooltip.
+        if self._session is not None:
+            resolved = self._session.ident_engine_model(self.address)
+            if resolved:
+                model = resolved
 
         desc = " ".join(x for x in (vendor, model) if x) if (vendor or model) else None
 
@@ -278,6 +293,9 @@ class Session:
         self.live: dict[int, dict[str, tuple[str, str]]] = {}
         self.vin: str = ""                 # from Vehicle Identification (VI)
         self.pin: str = ""                 # 13-char machine PIN (off-highway)
+        # Cache for ident_engine_model(): the identifier string and its answer.
+        self._ident_model_key: Optional[str] = None
+        self._ident_model: Optional[str] = None
         self.chassis_make: Optional[str] = None   # from the VIN WMI
         # Source address -> (NAME manufacturer code, industry group, function)
         # from its claimed NAME. Feeds the VIN/PIN label decision: a 17-char
@@ -293,7 +311,7 @@ class Session:
         self._claimed_at: float = 0.0
 
     def _module(self, address: int) -> Module:
-        mod = self.modules.setdefault(address, Module(address))
+        mod = self.modules.setdefault(address, Module(address, self))
         if getattr(self, "chassis_make", None) and mod.vehicle_make is None:
             mod.vehicle_make = self.chassis_make
         return mod
@@ -566,6 +584,38 @@ class Session:
         except Exception:          # noqa: BLE001 - naming must never break
             named = []
         return sorted(named or tied)[0]
+
+    def ident_engine_model(self, address: Optional[int] = None) -> Optional[str]:
+        """Engine model decoded from the vehicle identifier, for DISPLAY only.
+
+        The engine MODEL is the one field the offline identifier tables beat the
+        ECM on (a Cummins CI model can be a 17-character platform/build code).
+        Ratings are never taken from here - power, torque and speed must stay
+        the engine's own broadcast. VIN first (trucks), then the machine PIN.
+        Returns None when the identifier is missing or the tables do not know
+        it, and the caller falls back to the module's raw CI model.
+        """
+        if address is not None and address != self.engine_key():
+            return None
+        ident = (self.vin or self.pin or "").strip().upper()
+        if not ident:
+            return None
+        if ident == self._ident_model_key:
+            return self._ident_model
+        model = None
+        try:
+            if self.vin:
+                from lookup.vin import engine_model_for_vin
+                model = engine_model_for_vin(self.vin)
+            else:
+                from lookup.pin import machine_ident, model_engine
+                facts = machine_ident(self.pin) or {}
+                model = (facts.get("engine")
+                         or (model_engine(facts.get("model")) or {}).get("engine"))
+        except Exception:      # noqa: BLE001 - labelling must never break decode
+            model = None
+        self._ident_model_key, self._ident_model = ident, model
+        return model
 
     def engine_key(self) -> Optional[int]:
         """Source address of the primary engine controller, or None.
@@ -1073,7 +1123,14 @@ class CombinedSession:
                     merged.setdefault(name, val)
             eng = 0x00 if 0x00 in live else next(
                 (k for k, b in live.items() if "Engine Speed" in b), None)
-            extra = compute_live(merged)
+            # The manifold field's kind (absolute or a gauge reading) is
+            # decided once per connection and kept for its life.
+            kind = getattr(self, "_map_gauge", None)
+            if kind is None:
+                kind = manifold_reads_gauge(merged)
+                if kind is not None:
+                    self._map_gauge = kind
+            extra = compute_live(merged, map_is_gauge=kind is True)
             if eng is not None:
                 for name, val in extra.items():
                     live[eng].setdefault(name, val)

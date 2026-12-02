@@ -1156,8 +1156,13 @@ def _obtest_send_router():
             r, Frame(pgn=pgn, data=b"\xff" * 8, source=0xF9, destination=0x00))
     appmod.MainWindow._obtest_send(
         r, Frame(pgn=0xEF00, data=b"\xff" * 8, source=0xF9, destination=0x00))
-    assert [f.pgn for f in r.main] == [0xFF93, 0xE300], r.main
-    assert [f.pgn for f in r.client] == [0xEF00], r.client
+    appmod.MainWindow._obtest_send(
+        r, Frame(pgn=0xEF00, data=b"\xff" * 8, source=0xFA, destination=0x00))
+    # A frame from this app's own tool address rides the live connection (its
+    # address is claimed there, and its transmissions are recorded); only a
+    # program sent from ANOTHER tool address uses the second client.
+    assert [f.pgn for f in r.main] == [0xFF93, 0xE300, 0xEF00], r.main
+    assert [(f.pgn, f.source) for f in r.client] == [(0xEF00, 0xFA)], r.client
     return True
 
 

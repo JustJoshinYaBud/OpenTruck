@@ -195,10 +195,30 @@ PGN_FIELDS: dict[int, list[_F]] = {
     ],
     # DD (65276) dash display / fuel level
     0xFEFC: [_F("Fuel Level", "u8", 1, 0.4, 0, "{:.0f}", "%")],
-    # EEC3 (65247) engine control 3
+    # EEC3 (65247) engine control 3: SPN 514 nominal friction and SPN 2978
+    # estimated parasitic losses are both 1 %/bit with a -125 % offset (the
+    # offset is what makes a 0x7D byte read as 0 %). Wire-checked at idle:
+    # friction 0x83 = 6 %, parasitic 0x7D = 0 %, desired speed 0x28A0 = 1300 rpm.
     0xFEDF: [
+        _F("Nominal Friction", "u8", 0, 1.0, -125, "{:.0f}", "%"),
         _F("Desired Operating Speed", "i16", 1, 0.125, 0, "{:.0f}", "RPM"),
+        _F("Estimated Parasitic Losses", "u8", 4, 1.0, -125, "{:.0f}", "%"),
         _F("Exhaust Gas Mass Flow", "i16", 5, 0.2, 0, "{:.1f}", "kg/h"),
+    ],
+    # Engine Information (65170, EI) - 100 ms, engine-only measurements that no
+    # other group carries: SPN 1208 pre-filter oil pressure (4 kPa/bit),
+    # SPN 1209 exhaust gas (turbine inlet back) pressure (1/128 kPa/bit,
+    # -250 kPa offset), SPN 1210 fuel rack position, SPN 1241 gas mass flow and
+    # SPN 1242 instantaneous estimated brake power (0.5 kW/bit). Wire-checked
+    # at a warm idle: back pressure 0x9314 = 44.2 kPa, brake power 0x0011 =
+    # 8.5 kW; the pre-filter pressure and fuel rack bytes were 0xFF.
+    0xFE92: [
+        _F("Engine Pre-filter Oil Pressure", "u8", 0, 4.0, 0, "{:.0f}", "kPa"),
+        _F("Engine Exhaust Gas Pressure", "i16", 1, 1 / 128.0, -250,
+           "{:.1f}", "kPa"),
+        _F("Engine Fuel Rack Position", "u8", 3, 0.4, 0, "{:.1f}", "%"),
+        _F("Engine Gas Mass Flow Rate 1", "i16", 4, 0.05, 0, "{:.1f}", "kg/h"),
+        _F("Estimated Brake Power", "i16", 6, 0.5, 0, "{:.1f}", "kW"),
     ],
     # ERC1 (61440) retarder / engine brake
     0xF000: [
@@ -231,6 +251,20 @@ PGN_FIELDS: dict[int, list[_F]] = {
         _F("Total Vehicle Hours", "i32", 0, 0.05, 0, "{:.1f}", "h"),
         _F("Total PTO Hours", "i32", 4, 0.05, 0, "{:.1f}", "h"),
     ],
+    # Turbocharger Information 5 (65175, TCI5): the turbine-OUTLET gas
+    # temperature of each turbocharger (SPN 1184-1187), 0.03125 degC/bit with
+    # a -273 offset. A single-turbo engine sends turbo 1 and leaves 2-4 not
+    # available. Wire-checked on the CAT captures: 0x33EE = 142.4 degC.
+    0xFE97: [
+        _F("Turbocharger 1 Turbine Outlet Temp", "i16", 0, 0.03125, -273,
+           "{:.0f}", "\u00b0C"),
+        _F("Turbocharger 2 Turbine Outlet Temp", "i16", 2, 0.03125, -273,
+           "{:.0f}", "\u00b0C"),
+        _F("Turbocharger 3 Turbine Outlet Temp", "i16", 4, 0.03125, -273,
+           "{:.0f}", "\u00b0C"),
+        _F("Turbocharger 4 Turbine Outlet Temp", "i16", 6, 0.03125, -273,
+           "{:.0f}", "\u00b0C"),
+    ],
     # Engine Hours (65253)
     0xFEE5: [
         _F("Total Engine Hours", "i32", 0, 0.05, 0, "{:.1f}", "h"),
@@ -262,6 +296,18 @@ PGN_FIELDS: dict[int, list[_F]] = {
         _F("Engine Speed At Point 2", "i16", 3, 0.125, 0, "{:.0f}", "RPM"),
         _F("Engine Speed At High Idle", "i16", 15, 0.125, 0, "{:.0f}", "RPM"),
         _F("Engine Reference Torque", "i16", 19, 1.0, 0, "{:.0f}", "Nm"),
+    ],
+    # Engine Fluid Level/Pressure 3 (64961, EFL/P3) - the valve-actuation and
+    # EGR pressures. Byte map from the SPN references plus the engine maker's
+    # own tables: bytes 1-2 = SPN 2948 intake valve actuation system oil
+    # pressure (1/256 MPa/bit = 3.90625 kPa), byte 3 = SPN 3358 EGR 1 intake
+    # pressure (2 kPa/bit). Wire-checked on the CAT captures: 0x01F7 = 1965 kPa
+    # at a running idle and 0x000C = 47 kPa with the engine stopped; the EGR
+    # bytes were 0xFF on that engine.
+    0xFDC1: [
+        _F("Intake Valve Actuation Oil Pressure", "i16", 0, 3.90625, 0,
+           "{:.0f}", "kPa"),
+        _F("EGR 1 Intake Pressure", "u8", 2, 2.0, 0, "{:.0f}", "kPa"),
     ],
     # Engine Fluid Level/Pressure 2 (65243, EFL/P2) - the common-rail fuel
     # pressures: injection control pressure and the metering/timing rail
@@ -363,8 +409,10 @@ PGN_FIELDS: dict[int, list[_F]] = {
     ],
     # Aftertreatment 1 Service (64891, AT1S) - SPN 3719/3720 soot/ash load
     0xFD7B: [
-        _F("DPF Soot Load", "u8", 0, 1.0, 0, "{:.0f}", "%"),
-        _F("DPF Ash Load", "u8", 1, 1.0, 0, "{:.0f}", "%"),
+        # 0.5 % per bit for both loads (a full byte is 127.5 %). A raw 182
+        # on a heavily loaded filter is 91 %, not 182 %.
+        _F("DPF Soot Load", "u8", 0, 0.5, 0, "{:.1f}", "%"),
+        _F("DPF Ash Load", "u8", 1, 0.5, 0, "{:.1f}", "%"),
     ],
     # Aftertreatment 1 Intake Gas (64948)
     0xFDB4: [
@@ -666,8 +714,14 @@ def _h_dpfc1(data: bytes) -> list:
                                        2: "Level 2", 3: "Level 3", 4: "Level 4",
                                        5: "Level 5"}.get(dpf, f"Level {dpf}"), ""))
         _add_status(out, "Regeneration Inhibited", b2 & 0x3, "No", "Yes")
+        active = {0: "Not active", 1: "Active", 2: "Regeneration needed",
+                  3: "Not available"}.get((b1 >> 2) & 0x3, "")
         if (b2 & 0x3) == 1:
             reasons = _dpf_inhibit_reasons(data)
+            if not reasons and active == "Active":
+                # The status stays "inhibited" while the burn runs: no
+                # further request is being taken, one is already in progress.
+                reasons = ["a regeneration is already active"]
             out.append(("Regen Inhibit Reason",
                         "; ".join(reasons) if reasons
                         else "Inhibited (reason not reported)", ""))
@@ -718,19 +772,29 @@ def _h_shutdown(data: bytes) -> list:
     return out
 
 
+# SPN 3543 Engine Operating State (J1939-71): the named bit patterns.
+_EOI_STATES = {
+    0: "Stopped", 1: "Pre-Start", 2: "Starting", 3: "Warm-Up",
+    4: "Running", 5: "Cool-Down", 6: "Stopping", 7: "Post-Run",
+}
+
+
 def _h_eoi(data: bytes) -> list:
     # Engine Operating Information (64914, EOI1). The useful part is a state
     # machine, not measurements: byte 1 low nibble = operating state (0-13),
     # bytes 2-3 = seconds remaining in that state (1 s/bit), byte 8 = derate
     # request (0.4 %/bit). The other 14 fields are 2-bit on/off control
     # requests (fuel primer, block preheater, ...) and read "not available".
-    # Wire-checked: the Kenworth counted down 0x012A = 298 s, then 297 s.
+    # The state is a named bit pattern (SPN 3543), not a number to show raw.
+    # Wire-checked: the Kenworth counted down 0x012A = 298 s, then 297 s; an
+    # idling Cummins sent 0xF4 = state 4 (Running).
     out = []
     if not data:
         return out
     state = data[0] & 0x0F
     if state <= 13:
-        out.append(("Engine Operating State", "%d" % state, ""))
+        out.append(("Engine Operating State", _EOI_STATES.get(
+            state, "Assigned #%d" % state), ""))
     if len(data) >= 3:
         secs = _i16(data, 1)
         if secs is not None:
@@ -786,8 +850,9 @@ PGN_MIN_LEN: dict[int, int] = {
     0xFD79: 24, 0xFD7B: 2, 0xFD7C: 3, 0xFD8C: 4, 0xFD94: 8, 0xFD95: 8,
     0xFCFD: 8,
     0xFD9F: 8, 0xFDA1: 8, 0xFDAF: 8, 0xFDB0: 8, 0xFDB2: 4, 0xFDB3: 4,
-    0xFDB4: 4, 0xFDC1: 8, 0xFDD0: 8, 0xFE4A: 6, 0xFE56: 8, 0xFE69: 8,
-    0xFE92: 8, 0xFE96: 8, 0xFE9A: 2, 0xFEAE: 6, 0xFEBD: 8, 0xFEBE: 8,
+    0xFDB4: 4, 0xFDC1: 3, 0xFDD0: 8, 0xFE4A: 6, 0xFE56: 8, 0xFE69: 8,
+    0xFE92: 8, 0xFE96: 8, 0xFE97: 2, 0xFE9A: 2, 0xFEAE: 6, 0xFEBD: 8,
+    0xFEBE: 8,
     0xFEBF: 2, 0xFEC1: 8, 0xFEDC: 8, 0xFEDF: 6, 0xFEE1: 18, 0xFEE3: 21,
     0xFEE4: 8, 0xFEE5: 8, 0xFEE7: 8, 0xFEE9: 8, 0xFEEA: 8, 0xFEEE: 5,
     0xFEEF: 4, 0xFEF0: 4, 0xFEF1: 8, 0xFEF2: 7, 0xFEF5: 5, 0xFEF6: 7,

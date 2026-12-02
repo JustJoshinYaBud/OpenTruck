@@ -134,6 +134,26 @@ def is_client_id(rc: int) -> bool:
     return 0 <= int(rc) < 128
 
 
+def j1939_send_payload(frame) -> bytes:
+    """The RP1210 J1939 transmit buffer for one frame. Pure.
+
+    Layout: PGN (3 bytes, little-endian), priority, source address,
+    destination address, then the data. A PDU2 group (PF 0xF0 and up, and
+    Proprietary-B 0xEF00-0xEFFF, which is PDU2 by the standard's special
+    case) has no destination: its low PGN byte is the group. That byte
+    goes in the destination slot - a driver that ignores it for a PDU2
+    group is unaffected, one that uses it still builds the right id.
+    """
+    pf = frame.pgn >> 8
+    pdu2 = pf >= 0xF0 or pf == 0xEF
+    destination = (frame.pgn & 0xFF) if pdu2 else (frame.destination & 0xFF)
+    return (
+        frame.pgn.to_bytes(3, "little")
+        + bytes([frame.priority & 0x07, frame.source & 0xFF, destination])
+        + bytes(frame.data)
+    )
+
+
 def should_claim(protocol: str, passive: bool) -> bool:
     """True when this client must run the J1939 address-claim command.
 
@@ -1028,12 +1048,7 @@ class RP1210Source(FrameSource):
             # via CombinedSource.send_cdl). This J1939-shaped Frame API must
             # never frame onto the Cat Data Link.
             return
-        # Transmit layout: PGN(3 LE) + priority(1) + source(1) + dest(1) + data
-        payload = (
-            frame.pgn.to_bytes(3, "little")
-            + bytes([frame.priority & 0x07, frame.source, frame.destination])
-            + frame.data
-        )
+        payload = j1939_send_payload(frame)
         buf = ctypes.create_string_buffer(bytes(payload))
         rc = self._dll.RP1210_SendMessage(
             self._client_id, buf, len(payload), 0, 0,
@@ -1415,11 +1430,7 @@ class BridgedRP1210Source(FrameSource):
             return   # CDL TX uses send_raw_message (see RP1210Source.write_frame)
         if self._tx_blocked:
             return   # claim refused: the adapter will not transmit
-        payload = (
-            frame.pgn.to_bytes(3, "little")
-            + bytes([frame.priority & 0x07, frame.source, frame.destination])
-            + frame.data
-        )
+        payload = j1939_send_payload(frame)
         resp = self._call({"op": "send_message", "data": payload.hex()})
         if resp.get("rc", 0) < 0:
             raise RP1210Error(f"SendMessage failed (rc {resp.get('rc')})")

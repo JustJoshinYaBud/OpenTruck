@@ -49,6 +49,16 @@ playback and graphing.
 - DEF level and temperature reading order.
 - Aftertreatment panel shows only reported values.
 
+### Build 0.7.0.251 — 2026-12-04
+
+- A loading window while OpenTruck starts, and a visible update window
+  while an update installs.
+- More live data: exhaust pressure, estimated brake power, turbine outlet
+  temperature, valve-actuation and EGR pressure, friction torque.
+- Engine model shown from the vehicle identity tables (2024+ years fixed).
+- Nine more Cummins fault codes named.
+- Vehicle panel no longer clips long engine and software lines.
+
 ## [0.5.0] — 2026-11-17
 
 Vehicle identification and broader fault-code coverage.

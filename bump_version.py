@@ -77,5 +77,19 @@ def bump() -> str:
     return full
 
 
+def current() -> str:
+    """The version already stamped in version.py, without changing anything.
+
+    ``--current`` prints this so a release build of the second tree can reuse
+    the number the first tree stamped (build both trees on ONE version).
+    """
+    version_txt = _read(VERSION_FILE)
+    ver_match = re.search(r'^__version__\s*=\s*"([^"]+)"', version_txt, re.M)
+    build_match = re.search(r"^__build__\s*=\s*(\d+)", version_txt, re.M)
+    if not ver_match or not build_match:
+        sys.exit("ERROR: could not read __version__/__build__ in version.py")
+    return f"{ver_match.group(1)}.{int(build_match.group(1))}"
+
+
 if __name__ == "__main__":
-    print(bump())
+    print(current() if "--current" in sys.argv[1:] else bump())

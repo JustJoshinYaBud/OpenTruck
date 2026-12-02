@@ -139,13 +139,22 @@ GUI (PySide6, loads MainWindow.ui)        app.py
   (raw frames, replayable in the app) or a user-selected CSV of live values
   (both under the configured log folder, in `captures/` and `logs/`). The
   bottom player bar switches to a red recording indicator while logging.
+- **Fast-visible startup.** The packaged build enters through
+  `launcher.py`: a small splash reports each load stage (protocol stack,
+  fault-code tables, vehicle tables, report engine) before the main window
+  is built, so a cold start shows progress instead of a silent pause.
+  `python app.py` still runs the app directly for development (no splash).
 - **No hardware needed to develop.** `python app.py` runs a simulator
   fabricating a small J1939 network. `File > Load Log File` (or
   `--replay <file>`) plays a saved raw capture at the speed it was recorded,
   and also plays a `Tools > Logging` user-selected CSV as a timeline of
   readings.
 - **Update check.** The GUI queries the GitHub Releases API (see
-  `updater.py`) silently on launch and on demand.
+  `updater.py`) silently on launch and on demand. Installing a downloaded
+  update hands over to `updater_ui.py` (built as `OpenTruckUpdater.exe`
+  beside the app): a small splash-style window that stays visible through
+  the UAC prompt and the install, and the installer restarts the new
+  version when it finishes.
 
 ## Scope and data sources
 

@@ -76,12 +76,24 @@ echo   All dependencies verified
 echo ============================================================
 echo.
 
-echo [2b/5] Bumping build number...
+rem Bump once, then build both trees on the SAME version: run the private
+rem build normally, then the public release build with BUILD_NO_BUMP=1.
+echo [2b/5] Checking build number...
+if /i "%BUILD_NO_BUMP%"=="1" (
+    echo   [INFO] BUILD_NO_BUMP=1 - building the version already stamped
+    goto :version_kept
+)
 "%PY%" "%~dp0bump_version.py" > "%~dp0.buildver.tmp"
 set /p APPVER=<"%~dp0.buildver.tmp"
 del "%~dp0.buildver.tmp" 2>nul
+goto :version_ready
+:version_kept
+"%PY%" "%~dp0bump_version.py" --current > "%~dp0.buildver.tmp"
+set /p APPVER=<"%~dp0.buildver.tmp"
+del "%~dp0.buildver.tmp" 2>nul
+:version_ready
 if not defined APPVER (
-    echo FAIL: Could not bump build number
+    echo FAIL: Could not determine the build number
     goto :fail
 )
 echo   [PASS] Version now !APPVER!
@@ -98,24 +110,24 @@ rem Version resources for both exes (generated from version.py AFTER the bump).
 rem A blank Properties > Details tab is an avoidable "disposable binary"
 rem signal; --version-file stamps CompanyName/ProductName/description/version.
 rem Optional on purpose: a tree without the generator still builds.
-set "VERFILE="
+set "APP_VF="
 if exist "%~dp0make_version_info.py" (
     "%PY%" "%~dp0make_version_info.py"
-    if exist "%~dp0build\version_info.txt" set "VERFILE=--version-file ""%~dp0build\version_info.txt"""
+    if exist "%~dp0build\version_info.txt" set "APP_VF=%~dp0build\version_info.txt"
 )
-if not defined VERFILE (
+if not defined APP_VF (
     echo   [WARN] Version resources not generated - Properties > Details stays blank
 )
 
-echo [3/5] Building OpenTruck application bundle ^(onedir^)...
-"%PY%" -m PyInstaller --noconfirm --clean --specpath specfiles --name OpenTruck --onedir --windowed --noupx --icon "%~dp0icon.ico" !VERFILE! --add-data "%~dp0MainWindow.ui;." --add-data "%~dp0icon.ico;." --collect-all reportlab app.py 2>&1 >>nul
-if errorlevel 1 (
-    echo FAIL: App build failed
-    goto :fail
-)
-echo   [PASS] Application bundle built at dist\OpenTruck\
+rem CPU priority for the build jobs. belownormal keeps the desktop responsive
+rem while still letting the build use every core; set BUILD_PRIORITY=low to
+rem only run when the PC is otherwise idle, or normal to compete evenly.
+if not defined BUILD_PRIORITY set "BUILD_PRIORITY=belownormal"
 
-echo [4/5] Building 32-bit bridge...
+echo [3/5] Building OpenTruck application bundle ^(onedir^)...
+echo [4/5] Building 32-bit bridge... ^(both jobs run in parallel at !BUILD_PRIORITY! priority^)
+
+rem Find a 32-bit Python for the bridge (optional: absent -> unsupported).
 set "PY32="
 for %%P in (
     "C:\Program Files (x86)\Python313-32\python.exe"
@@ -128,20 +140,16 @@ for %%P in (
     "%LOCALAPPDATA%\Programs\Python\Python312-32\python.exe"
     "%LOCALAPPDATA%\Programs\Python\Python311-32\python.exe"
 ) do if not defined PY32 if exist %%P set "PY32=%%~P"
+if defined PY32 echo   [INFO] 32-bit Python: !PY32!
 
-if not defined PY32 (
-    echo   [SKIP] No 32-bit Python found - 32-bit-only adapter drivers will be unsupported
-) else (
-    echo   [INFO] 32-bit Python: !PY32!
-    set "BVERFILE="
-    if exist "%~dp0build\version_info_bridge.txt" set "BVERFILE=--version-file ""%~dp0build\version_info_bridge.txt"""
-    "!PY32!" -m PyInstaller --noconfirm --clean --name OpenTruckBridge32 --onefile --console --noupx !BVERFILE! --specpath "%~dp0specfiles" --distpath "%~dp0dist\bridge32" --workpath "%~dp0build\bridge32" "%~dp0rp1210_bridge.py" >>nul 2>&1
-    if errorlevel 1 (
-        echo   [WARN] Bridge build failed - 32-bit-only adapters will be unsupported
-    ) else (
-        copy /Y "%~dp0dist\bridge32\OpenTruckBridge32.exe" "%~dp0dist\OpenTruck\OpenTruckBridge32.exe" >nul
-        echo   [PASS] 32-bit bridge OpenTruckBridge32.exe bundled next to OpenTruck.exe
-    )
+rem PyInstaller is single-threaded per invocation, so build_parallel.py runs
+rem the two independent bundles at once - across every core - at the chosen
+rem low priority, and waits for both. A missing 32-bit Python just skips the
+rem bridge; a failing bridge warns without failing the whole build.
+"%PY%" "%~dp0build_parallel.py" --root "%~dp0." --python "%PY%" --bridge-python "!PY32!" --app-version-file "!APP_VF!" --bridge-version-file "%~dp0build\version_info_bridge.txt" --priority !BUILD_PRIORITY!
+if errorlevel 1 (
+    echo FAIL: Application build failed
+    goto :fail
 )
 
 rem --- Optional code signing ---------------------------------------------

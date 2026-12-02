@@ -383,20 +383,18 @@ def _join_make_model(make, model):
 def _compose_engine_desc(eng_make, eng_model, vpic_engine, spec, has_ident):
     """Engine identification line.
 
-    Owner rule (2026-11-17): when a VIN/PIN is present and the offline tables
-    decode an engine model or spec, show the DECODED identity; only fall back
-    to the ECM's raw broadcast string when there is no identifier to decode
-    from. The raw CI string is still what the module row carries.
+    Owner rule (2026-12-02): the engine MODEL comes from the identifier tables
+    when they decode one, otherwise from the ECM's own CI broadcast (the raw
+    value). The VIN's displacement/cylinders/fuel spec is CONTEXT in
+    parentheses - it never replaces the model - and the power/torque/speed
+    ratings are appended by the caller from the engine's own broadcast. A
+    decoded spec with no decoded model therefore keeps the raw CI model
+    instead of showing the spec alone.
     """
-    raw = _join_make_model(eng_make, eng_model)
-    if not (has_ident and (vpic_engine or spec)):
-        return raw
-    base = _join_make_model(eng_make, vpic_engine)
-    if spec:
-        if base and not vpic_engine:
-            return f"{base} {spec}"
+    base = _join_make_model(eng_make, vpic_engine or eng_model)
+    if has_ident and spec:
         return f"{base} ({spec})" if base else spec
-    return base or raw
+    return base
 
 
 def _resource_path(name: str) -> str:
@@ -2988,8 +2986,12 @@ class MainWindow(QObject):
     _COLOR_RECORDING = "#e74c3c"
 
     def __init__(self, win, initial_kind: str = "sim",
-                 replay_path: Optional[str] = None) -> None:
+                 replay_path: Optional[str] = None,
+                 progress: Optional[Callable[[str, float], None]] = None) -> None:
         super().__init__(win)
+        # Startup progress hook (the launcher's splash): called with a status
+        # line and a 0..1 fraction while the controller is being built.
+        self._progress = progress or (lambda text, fraction: None)
         self.win = win
         self._source_kind = initial_kind
         self._replay_path = replay_path
@@ -3048,7 +3050,8 @@ class MainWindow(QObject):
         self._presence_stop = threading.Event()
         self._presence_thread = None
         self._armed_run = None            # the begun GuardedRun, while running
-        self._service_client = None       # extra adapter client owning 0xFA
+        self._service_client = None       # extra adapter client (test channel)
+        self._service_addr = None          # the address it claimed, if any
         self._last_components = None
         self._last_table_sig = None
         self._live_rows_keys = None      # parameter order currently rendered
@@ -3092,6 +3095,7 @@ class MainWindow(QObject):
         self._setup_live_table()
         self._restore_columns()
         self._wire()
+        self._progress("Wiring the interface", 0.45)
         self.live_splitter = self.splitters.get("liveDataSplitter")
         self._set_connected(False)
 
@@ -3205,12 +3209,18 @@ class MainWindow(QObject):
         self.lbl_vin = w.findChild(QLabel, "lblVin")
         self.lbl_model = w.findChild(QLabel, "lblModel")
         self.lbl_engine = w.findChild(QLabel, "lblEngine")
-        # The engine line carries the full ECU broadcast string plus vPIC
-        # context and ratings; wrap instead of clipping it in the side panel.
-        self.lbl_engine.setWordWrap(True)
         self.lbl_serial = w.findChild(QLabel, "lblEngSerial")
         self.lbl_software_id = w.findChild(QLabel, "lblSoftwareId")
         self.lbl_ecu_id = w.findChild(QLabel, "lblEcuId")
+        # The identity lines carry ECU broadcast strings (the engine model can
+        # be a 17-character code, the software ID is a list of several) that
+        # do not fit the side panel. Wrap them and let the Vehicle box grow to
+        # the wrapped height (_fit_identity_labels) instead of clipping the
+        # overflow off the right edge or cutting a second line in half.
+        for lbl in (self.lbl_vin, self.lbl_model, self.lbl_engine,
+                    self.lbl_serial, self.lbl_software_id, self.lbl_ecu_id):
+            if lbl is not None:
+                lbl.setWordWrap(True)
         self.led_j1708 = w.findChild(QLabel, "ledJ1708")
         self.led_j1939 = w.findChild(QLabel, "ledJ1939")
         self.led_cdl = w.findChild(QLabel, "ledCdl")
@@ -3347,9 +3357,11 @@ class MainWindow(QObject):
                 self._apply_split(sp, list(default_sizes))
         if self._saved_split_sizes:
             QTimer.singleShot(0, self._apply_saved_split)
+        self._progress("Restoring the layout", 0.8)
 
         # Log Playback box (above the Vehicle panel; hidden until a log loads).
         self._build_player()
+        self._progress("Ready", 1.0)
 
     @staticmethod
     def _valid_split_sizes(saved, count: int) -> bool:
@@ -5057,15 +5069,55 @@ class MainWindow(QObject):
                 return
         answer = QMessageBox.question(
             self.win, "Install Update",
-            "Download complete. Install now?\n\nOpenTruck will close, Windows "
-            "may ask for permission to install, and the new version starts "
-            "automatically when the update is finished.")
+            "Download complete. Install now?\n\nOpenTruck will close and a "
+            "Setup window will show the installation progress (Windows may "
+            "ask for permission first). OpenTruck starts again automatically "
+            "when the update is finished.")
         if answer != QMessageBox.Yes:
             return
+        # Preferred path: hand over to OpenTruckUpdater.exe, which outlives
+        # this process and shows the dark splash-style window through the UAC
+        # prompt and the install. This app cannot stay open while its files
+        # are replaced. The helper is built by build_parallel.py and shipped
+        # beside OpenTruck.exe.
+        helper = None
+        if getattr(sys, "frozen", False):
+            base = os.path.dirname(sys.executable)
+            for candidate in (
+                    os.path.join(base, "OpenTruckUpdater",
+                                 "OpenTruckUpdater.exe"),
+                    os.path.join(base, "OpenTruckUpdater.exe")):
+                if os.path.isfile(candidate):
+                    helper = candidate
+                    break
+        if helper is not None:
+            import subprocess
+            latest = release_tag_version(self._update_release or {})
+            new_version = ".".join(str(x) for x in latest) if latest else ""
+            try:
+                subprocess.Popen(
+                    [helper, "--setup", setup_exe, "--app", sys.executable,
+                     "--version", new_version,
+                     "--parent-pid", str(os.getpid())],
+                    close_fds=True,
+                    creationflags=getattr(
+                        subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+            except OSError as exc:
+                QMessageBox.warning(
+                    self.win, "Update",
+                    f"Could not start the updater window:\n{exc}")
+                return
+            self._notice("Updating OpenTruck...")
+            QTimer.singleShot(400, self.win.close)
+            return
+        # Fallback (no updater helper beside the exe): run Setup directly.
         # ShellExecuteW with the "runas" verb triggers the UAC elevation
-        # prompt. The installer must be silent: the app has already exited by
-        # the time the user answers the prompt, so there is nothing to see.
-        params = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS"
+        # prompt. /SILENT (NOT /VERYSILENT): silent still shows Inno's
+        # installation-progress window, so the app does not simply vanish
+        # while its files are replaced. /NOCANCEL keeps the self-updating
+        # window from being cancelled halfway through.
+        params = ("/SILENT /NOCANCEL /SUPPRESSMSGBOXES /NORESTART "
+                  "/CLOSEAPPLICATIONS")
         rc = ctypes.windll.shell32.ShellExecuteW(
             0, "runas", setup_exe, params, None, 1)   # SW_SHOWNORMAL
         if rc > 32:
@@ -5303,27 +5355,47 @@ class MainWindow(QObject):
             return False, "this needs the adapter connection"
         if self._service_client is not None:
             return True, "the test-channel address is already claimed"
-        from rp1210 import CMD_PROTECT_J1939_ADDR, _tool_name
-        from modules.onboard_test import recorded_tool_name
+        from rp1210 import CMD_PROTECT_J1939_ADDR, TOOL_SOURCE_ADDR, _tool_name
+        from modules.onboard_test import recorded_tool_name, recorded_tool_sa
+        # The address is the captured program's own when it has one; a row
+        # without a stored program keeps the captured Cat address 0xFA.
+        captured_sa = recorded_tool_sa(key) if key else None
+        address = 0xFA if captured_sa is None else captured_sa
+        captured = recorded_tool_name(key) if key else None
+        if address == TOOL_SOURCE_ADDR:
+            # The program goes out from this app's own tool address. Those
+            # frames ride the LIVE connection, which claimed that address
+            # and whose transmissions the capture records; a second client
+            # would have to claim the address for itself or the adapter
+            # drops its writes while still reporting success. Nothing to
+            # open here.
+            connectlog.write("test run goes out from the live tool address "
+                              "0x%02X on the main connection" % address)
+            if not self._capture_active and self._obd_state is None:
+                try:
+                    self._toggle_raw_capture()
+                except Exception:                          # noqa: BLE001
+                    pass
+            return True, "the test goes out from the live tool address"
         a = self._rp1210_adapter
         proto = self._protocol_override or a.protocol
         try:
             src = self._rp1210_client(proto, passive=True)
         except Exception:                                  # noqa: BLE001
             return False, "could not open a client on the adapter"
-        captured = recorded_tool_name(key) if key else None
-        claim = (bytes([0xFA]) + (captured or _tool_name())) + bytes([0x00])
+        claim = (bytes([address]) + (captured or _tool_name())) + bytes([0x00])
         rc = src.send_command(CMD_PROTECT_J1939_ADDR, claim)
         connectlog.write(
-            "ProtectJ1939Address 0xFA (test run, %s NAME) -> rc %s"
-            % ("captured" if captured else "OpenTruck", int(rc)))
+            "ProtectJ1939Address 0x%02X (test run, %s NAME) -> rc %s"
+            % (address, "captured" if captured else "OpenTruck", int(rc)))
         if rc < 0:
             try:
                 src.close()
-            except Exception:                              # noqa: BLE001
+            except Exception:                          # noqa: BLE001
                 pass
             return False, ("the adapter refused the test-channel address "
                            "(another tool may hold it)")
+        self._service_addr = address
         self._service_client = src
         # Evidence by construction: with the wire view recording, the next
         # run leaves the full exchange on disk whether it works or not.
@@ -5353,11 +5425,14 @@ class MainWindow(QObject):
         self._service_client = None
         if src is None:
             return
-        from rp1210 import CMD_RELEASE_J1939_ADDR
-        try:
-            src.send_command(CMD_RELEASE_J1939_ADDR, bytes([0xFA]))
-        except Exception:                                  # noqa: BLE001
-            pass
+        from rp1210 import CMD_RELEASE_J1939_ADDR, TOOL_SOURCE_ADDR
+        if self._service_addr not in (None, TOOL_SOURCE_ADDR):
+            try:
+                src.send_command(CMD_RELEASE_J1939_ADDR,
+                                 bytes([self._service_addr]))
+            except Exception:                          # noqa: BLE001
+                pass
+        self._service_addr = None
         try:
             src.close()
         except Exception:                                  # noqa: BLE001
@@ -5635,11 +5710,17 @@ class MainWindow(QObject):
         Everything in a standard-channel run - the DM7 command steps, the
         status polls and the test unlock that goes out first - rides
         the live bus from this app's own tool address. Only a captured
-        recorded sequence's frames ride the test-channel client.
+        recorded sequence's frames ride the test-channel client: its
+        0xEF00 frames, and anything sent from an address other than this
+        app's own.
         """
-        if frame.pgn == 0xEF00:
+        from rp1210 import TOOL_SOURCE_ADDR as _OWN_SA
+        if frame.pgn == 0xEF00 and frame.source != _OWN_SA:
             self._service_tool_send(frame)
         else:
+            # The test channel when the program comes from another tool
+            # address; the live connection when it comes from this app's
+            # own (claimed there, and recorded in the capture).
             self._dm7_send(frame)
 
     def _obtest_collect(self, timeout_ms: int) -> list:
@@ -7471,7 +7552,10 @@ class MainWindow(QObject):
                 with self._diag_lock:
                     self._diag_replies.append(fr)
                     del self._diag_replies[:-64]
-            if fr.pgn == 0xEF00:
+            # The whole proprietary-B block (PF 0xEF): a command goes out
+            # on one group and the engine's answer can come back addressed
+            # to the tool in the low byte, which reads as another PGN.
+            if 0xEF00 <= fr.pgn <= 0xEFFF:
                 with self._ef00_lock:
                     self._ef00_replies.append(fr)
                     del self._ef00_replies[:-64]
@@ -9066,7 +9150,44 @@ class MainWindow(QObject):
                 return model
         return None
 
+    def _identity_labels(self) -> tuple:
+        """The word-wrapped identification labels in the Vehicle box."""
+        return tuple(lbl for lbl in (self.lbl_vin, self.lbl_model,
+                                     self.lbl_engine, self.lbl_serial,
+                                     self.lbl_software_id, self.lbl_ecu_id)
+                     if lbl is not None)
+
+    def _fit_identity_labels(self) -> None:
+        """Give each wrapped identity label the height its text needs.
+
+        A word-wrapped QLabel reports its real height only through
+        heightForWidth(), and a QGroupBox capped at its natural height never
+        asks for it - so a second (or third) line was drawn but clipped. The
+        measurement is done with the font metrics rather than heightForWidth()
+        because that call feeds back off the label's own minimum height (a
+        label fitted while the panel was narrow kept reporting the narrow
+        height after the window grew). The minimum height makes the Vehicle
+        box grow to fit the text while keeping it at its natural size when
+        everything fits on one line; the 250 ms refresh re-fits after a
+        window/splitter resize.
+        """
+        for lbl in self._identity_labels():
+            width = lbl.width()
+            if width <= 0:
+                continue
+            fm = lbl.fontMetrics()
+            rect = fm.boundingRect(0, 0, max(width - 2, 1), 10000,
+                                   Qt.TextWordWrap, lbl.text())
+            lines = max(1, int(round(rect.height() / max(fm.lineSpacing(), 1))))
+            need = lines * fm.lineSpacing()
+            if lbl.minimumHeight() != need:
+                lbl.setMinimumHeight(need)
+
     def _refresh_vehicle_info(self) -> None:
+        self._refresh_vehicle_info_text()
+        self._fit_identity_labels()
+
+    def _refresh_vehicle_info_text(self) -> None:
         if self._obd_state is not None:
             st = self._obd_state
             vin = st.get("vin")
@@ -9416,8 +9537,9 @@ class MainWindow(QObject):
         self._led(self.lamp_trailer_abs, "TRL ABS",
                   "#f1c40f" if trailer_on else "#777777")
 
-def main(argv: list[str]) -> int:
-    app = QApplication(argv)
+def main(argv: list[str], qapp: Optional[QApplication] = None,
+         splash=None) -> int:
+    app = qapp if qapp is not None else QApplication(argv)
     app.setStyleSheet(DARK_STYLESHEET)
     # Taskbar / window icon (also the title-bar icon of every dialog).
     app.setWindowIcon(QIcon(ICON_PATH))
@@ -9431,6 +9553,8 @@ def main(argv: list[str]) -> int:
 
     ui_file = QFile(UI_PATH)
     ui_file.open(QIODevice.ReadOnly)
+    if splash is not None:
+        splash.set_status(88, "Building the window\u2026")
     win = QUiLoader().load(ui_file)
     ui_file.close()
 
@@ -9439,11 +9563,22 @@ def main(argv: list[str]) -> int:
         return 1
 
     win.setWindowTitle(f"OpenTruck {full_version()}")
-    ctrl = MainWindow(win, initial_kind=mode, replay_path=arg)
+    progress = None
+    if splash is not None:
+        def progress(text: str, fraction: float) -> None:
+            # Repaint only: the controller is half built here, so running
+            # the event loop could fire its timers against missing widgets.
+            splash.set_status(88 + 10 * fraction, text, pump=False)
+    ctrl = MainWindow(win, initial_kind=mode, replay_path=arg,
+                      progress=progress)
     app._opentruck_controller = ctrl   # keep a reference so it isn't GC'd
     app.aboutToQuit.connect(ctrl.shutdown)   # stop the reader thread on exit
     win.showMaximized()
     ctrl._apply_saved_split()   # restore saved splitter positions at full size
+    if splash is not None:
+        splash.set_status(100, "Ready")
+        app.processEvents()
+        splash.finish()
     if mode == "replay" and arg:
         # The command line uses the same player as File > Load Log File:
         # real-time pacing, play/pause/loop and the progress bar.

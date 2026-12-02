@@ -20,7 +20,7 @@
 ; InstallDelete / UninstallDelete entry for those per-user paths.
 
 #define MyAppName "OpenTruck"
-#define MyAppVersion "0.7.0.232"
+#define MyAppVersion "0.7.0.251"
 #define MyAppPublisher "OpenTruck"
 #define MyAppExeName "OpenTruck.exe"
 
@@ -75,6 +75,12 @@ SetupLogging=yes
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Messages]
+; Shown in the progress window of a silent self-update (and on the
+; Installing page of a manual setup). The default "installs [name]" wording
+; is replaced so an update visibly says the app itself is being updated.
+InstallingLabel=Please wait while OpenTruck is being updated. It will start again automatically when Setup finishes.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"

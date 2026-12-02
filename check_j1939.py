@@ -378,7 +378,26 @@ from lookup.oem_deutz import DEUTZ_SPN_FMI
 from lookup.oem_cummins import CUMMINS_SPN_FMI
 check("Perkins single table", len(PERKINS_SPN_FMI) >= 380)
 check("Deutz single table", len(DEUTZ_SPN_FMI) >= 1500)
-check("Cummins single table", len(CUMMINS_SPN_FMI) >= 1150)
+check("Cummins single table", len(CUMMINS_SPN_FMI) >= 1200)
+# Manufacturer-range SPNs (>= 520192) have NO generic SAE name, so the brand
+# table is their only possible source: a merge that drops them silently turns
+# every one of those codes into "Refer to OEM".
+check("Cummins keeps its manufacturer-range rows",
+      sum(1 for s, _f in CUMMINS_SPN_FMI if s >= 520192) >= 40)
+# Manufacturer-range SPNs whose only name comes from the brand table: without
+# these rows the fault table has to say "Refer to OEM".
+check("Cummins proprietary DEF dosing-valve heater resolves by name",
+      resolve_code_description(520716, 3, mfr=10)
+      == "Aftertreatment 1 Diesel Exhaust Fluid Dosing Valve 1 Heater"
+      and resolve_code_description(520716, 4, mfr=10)
+      == "Aftertreatment 1 Diesel Exhaust Fluid Dosing Valve 1 Heater")
+check("Cummins proprietary air-shutoff maintenance code resolves by name",
+      resolve_code_description(520809, 31, mfr=10)
+      == "Excessive Time Since Last Engine Air Shutoff Maintenance Test")
+check("Cummins proprietary brake/throttle + NH3 loop codes resolve by name",
+      resolve_code_description(520325, 31, mfr=10) == "Brake and Throttle Conflict"
+      and resolve_code_description(520669, 31, mfr=10)
+      == "Aftertreatment 1 Outlet NH3 Sensor Closed Loop Operation")
 check("Cummins model never changes resolution",
       resolve_code_description(84, 9, mfr=10, model="ISB")
       == resolve_code_description(84, 9, mfr=10, model="X15")
@@ -731,6 +750,58 @@ check("J1587 MID 128 engine fallback",
 # measurement. Real bytes from that capture first, then the same field with a
 # plausible reading, so the filter can never silently swallow live data.
 from modules.livedata import PGN_FIELDS, decode_live   # noqa: E402
+from modules.virtual import compute_live as _derive   # noqa: E402
+
+# --- X15 capture 03-12-2026 08.31: three readings that scaled wrong -----------
+# Soot/ash load is 0.5 % per bit: raw 0x69 is 52.5 %, raw 0xB6 (182) is 91 % -
+# a heavily loaded filter, not an impossible 182 %.
+_soot = dict((n, v) for n, v, _u in decode_live(0xFD7B, bytes.fromhex("6900000000004EA0")))
+check("DPF soot load: raw 0x69 reads 52.5 % (0.5 %/bit)",
+      _soot.get("DPF Soot Load") == "52.5")
+check("DPF ash load is scaled the same way",
+      dict((n, v) for n, v, _u in decode_live(0xFD7B, bytes.fromhex("0001000000000000")))
+      .get("DPF Ash Load") == "0.5")
+# While the burn runs the status stays "inhibited" with no standard reason;
+# the reason line then says what is actually happening.
+_burn = dict((n, v) for n, v, _u in decode_live(0xFD7C, bytes.fromhex("E0A70100C34F23FF")))
+check("DPFC1 during a burn: regeneration Active, status still inhibited",
+      _burn.get("Active Regeneration") == "Active"
+      and _burn.get("Regeneration Inhibited") == "Yes")
+check("...and the reason names the burn in progress",
+      _burn.get("Regen Inhibit Reason") == "a regeneration is already active")
+_brake = dict((n, v) for n, v, _u in decode_live(0xFD7C, bytes.fromhex("E1AB0104C30F03FF")))
+check("a standard reason is still named and not replaced",
+      _brake.get("Regen Inhibit Reason") == "Service brake active")
+# This controller publishes a GAUGE value in the manifold field (20 kPa at
+# idle, 58 kPa at a dash reading of 8 psi; barometric 96 kPa): subtracting
+# barometric again gave a -38 kPa boost. The kind is decided once, from a
+# reading far below barometric on a running engine, and then held - so at
+# high boost (reading above barometric) it is still the reading itself.
+from modules.virtual import manifold_reads_gauge as _gauge
+_live = {"Engine Speed": ("801", "RPM"), "Barometric Pressure": ("96", "kPa")}
+_x15 = dict(_live, **{"Intake Manifold Pressure": ("20", "kPa")})
+check("a running engine 76 kPa below barometric is a gauge reading",
+      _gauge(_x15) is True)
+_abs = dict(_live, **{"Intake Manifold Pressure": ("95", "kPa")})
+check("a reading that tracks barometric is an absolute pressure",
+      _gauge(_abs) is False)
+check("an engine at rest decides nothing",
+      _gauge(dict(_x15, **{"Engine Speed": ("0", "RPM")})) is None)
+check("a reading between the two cases decides nothing yet",
+      _gauge(dict(_live, **{"Intake Manifold Pressure": ("70", "kPa")})) is None)
+check("gauge-type connection: boost is the reading itself",
+      _derive(dict(_live, **{"Intake Manifold Pressure": ("58", "kPa")}),
+              map_is_gauge=True).get("Boost (gauge)", ("",))[0] == "58.0")
+check("gauge-type connection at high boost: still the reading itself",
+      _derive(dict(_live, **{"Intake Manifold Pressure": ("150", "kPa")}),
+              map_is_gauge=True).get("Boost (gauge)", ("",))[0] == "150.0")
+check("absolute manifold reading (default): boost is manifold minus barometric",
+      _derive(dict(_live, **{"Intake Manifold Pressure": ("99", "kPa")}))
+      .get("Boost (gauge)", ("",))[0] == "3.0")
+# Other makes on file: a Cat/Detroit that publishes an absolute manifold
+# pressure keeps the subtraction (default is unchanged for them).
+check("an absolute-type engine at idle shows about zero boost",
+      _derive(dict(_abs)).get("Boost (gauge)", ("",))[0] == "-1.0")
 
 
 def _has(rows, label):
@@ -811,9 +882,55 @@ check("TC: turbo 0x189A = 25192 rpm (4 rpm/bit), lube oil 0xFF skipped",
       and not _has(decode_live(0xFEDD, bytes.fromhex("FF9A18FFFFFFFFFF")),
                    "Turbocharger Lube Oil Pressure"))
 _eoi = decode_live(0xFD92, bytes.fromhex("F42A01FFFFFFFFFF"))
-check("EOI1: state 4 and a 298 s countdown",
-      _val(_eoi, "Engine Operating State") == "4"
+check("EOI1: state 4 = Running and a 298 s countdown",
+      _val(_eoi, "Engine Operating State") == "Running"
       and _val(_eoi, "Engine Operating State Remaining") == "298")
+check("EOI1: state 0 = Stopped, 7 = Post-Run (SPN 3543 names)",
+      _val(decode_live(0xFD92, bytes.fromhex("00FFFFFFFFFFFFFF")),
+           "Engine Operating State") == "Stopped"
+      and _val(decode_live(0xFD92, bytes.fromhex("F7FFFFFFFFFFFFFF")),
+               "Engine Operating State") == "Post-Run")
+
+# Engine Information (65170, EI) - bytes from an idling Cummins CM2450.
+_ei = decode_live(0xFE92, bytes.fromhex("FF1493FFFFFF1100"))
+check("EI: exhaust gas pressure 0x9314 = 44.2 kPa (1/128 kPa/bit, -250)",
+      _val(_ei, "Engine Exhaust Gas Pressure") == "44.2")
+check("EI: estimated brake power 0x0011 = 8.5 kW (0.5 kW/bit)",
+      _val(_ei, "Estimated Brake Power") == "8.5")
+check("EI: 0xFF pre-filter pressure / fuel rack stay out",
+      not _has(_ei, "Engine Pre-filter Oil Pressure")
+      and not _has(_ei, "Engine Fuel Rack Position"))
+check("EI: pre-filter oil pressure 0x19 = 100 kPa (4 kPa/bit)",
+      _val(decode_live(0xFE92, bytes.fromhex("19FFFFFFFFFFFFFF")),
+           "Engine Pre-filter Oil Pressure") == "100")
+
+# Engine Fluid Level/Pressure 3 (64961): valve-actuation oil pressure + EGR.
+_efl3 = decode_live(0xFDC1, bytes.fromhex("F701FFFFFFFFFFFF"))
+check("EFL/P3: valve-actuation oil pressure 0x01F7 = 1965 kPa (1/256 MPa)",
+      _val(_efl3, "Intake Valve Actuation Oil Pressure") == "1965")
+check("EFL/P3: EGR 1 intake 0xFF stays out",
+      not _has(_efl3, "EGR 1 Intake Pressure"))
+check("EFL/P3: EGR 1 intake 0x5A = 180 kPa (2 kPa/bit)",
+      _val(decode_live(0xFDC1, bytes.fromhex("00005AFFFFFFFFFF")),
+           "EGR 1 Intake Pressure") == "180")
+
+# Turbocharger Information 5 (65175): per-turbo turbine outlet temperature.
+_tci5 = decode_live(0xFE97, bytes.fromhex("EE33FFFFFFFFFFFF"))
+check("TCI5: turbo 1 turbine outlet 0x33EE = 142 \u00b0C (0.03125, -273)",
+      _val(_tci5, "Turbocharger 1 Turbine Outlet Temp") == "142")
+check("TCI5: turbos 2-4 not available stay out",
+      not _has(_tci5, "Turbocharger 2 Turbine Outlet Temp"))
+check("TCI5: a 2-byte frame still decodes turbo 1",
+      _val(decode_live(0xFE97, bytes.fromhex("EE33")),
+           "Turbocharger 1 Turbine Outlet Temp") == "142")
+
+# EEC3 (65247): friction/parasitic torque share the -125 % offset.
+_eec3 = decode_live(0xFEDF, bytes.fromhex("83A0287D7DFFFFF0"))
+check("EEC3: nominal friction 0x83 = 6 %, parasitic 0x7D = 0 %",
+      _val(_eec3, "Nominal Friction") == "6"
+      and _val(_eec3, "Estimated Parasitic Losses") == "0")
+check("EEC3: desired operating speed 0x28A0 = 1300 rpm",
+      _val(_eec3, "Desired Operating Speed") == "1300")
 check("CM1: requested fan 0x0A = 4 %",
       _val(decode_live(0xE000, bytes.fromhex("0AFFFFFFFFFFFFFF")),
            "Requested Fan Speed") == "4")
