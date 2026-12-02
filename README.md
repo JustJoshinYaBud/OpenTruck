@@ -20,7 +20,7 @@ needed. Handy for reviewing a test drive from the desk.*
 ![Live graphing window with up to ten parameter charts](docs/screenshots-graphing.png)
 
 *Graphing works during playback too: pick up to ten live values and watch
-the last 20 seconds of the drive.*
+them together.*
 
 ## Who is this software for?
 The goal of this software is to be universal. It is meant to serve as a tool,
