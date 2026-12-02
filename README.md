@@ -1,9 +1,18 @@
 # OpenTruck
 
+[![Release](https://img.shields.io/github/v/release/JustJoshinYaBud/OpenTruck?label=release)](https://github.com/JustJoshinYaBud/OpenTruck/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/JustJoshinYaBud/OpenTruck/total)](https://github.com/JustJoshinYaBud/OpenTruck/releases)
+![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4)
+![Licence](https://img.shields.io/badge/licence-GPL--3.0--or--later-3da639)
+
 **OpenTruck is a free diagnostic tool for trucks and heavy equipment.** It
 plugs into the truck's diagnostic port through an RP1210 adapter (the same
 kind of box diesel shops use) and tells you what the computers on the vehicle
 are saying — in plain English, not dealer-tool prices.
+
+![OpenTruck main window showing vehicle identity, fault codes and live data](docs/screenshots-main.png)
+
+![Live graphing window with up to ten parameter charts](docs/screenshots-graphing.png)
 
 ## Who is this software for?
 The goal of this software is to be universal. It is meant to serve as a tool,
